@@ -17,7 +17,7 @@ class FoundryConfig:
     venv_hub_dir: str = os.environ.get("VENV_HUB_DIR", r"C:\venv-hub")
     ollama_url: str = os.environ.get("LOCAL_LLM_URL", "http://127.0.0.1:11450")
     ollama_models_dir: str = os.environ.get("OLLAMA_MODELS", r"D:\ollama\models")
-    ollama_model: str = os.environ.get("LOCAL_LLM_MODEL", "llama3.1:8b")
+    ollama_model: str = os.environ.get("LOCAL_LLM_MODEL", "qwen2.5:3b")
     tcs_repo_dir: str = os.environ.get("TCS_REPO_DIR", r"C:\Toxic Creationz Studio")
     tcs_api_url: str = os.environ.get("TCS_API_URL", "http://127.0.0.1:8000")
     comfyui_url: str = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188")

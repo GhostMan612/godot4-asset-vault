@@ -66,7 +66,7 @@ def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
 
 
-def _ollama_chat(cfg: FoundryConfig, system_prompt: str, user_prompt: str, timeout: int = 12) -> str | None:
+def _ollama_chat(cfg: FoundryConfig, system_prompt: str, user_prompt: str, timeout: int = 60) -> str | None:
     payload = {
         "model": cfg.ollama_model,
         "temperature": 0.25,
@@ -135,7 +135,7 @@ def generate_svg_emblem_via_ollama(
             "inside the central 320x320 safe zone, no text elements, no external links."
         ),
         f"App: {app_name}. Genre: {genre}. Accent: {palette['accent']}. Highlight: {palette['highlight']}.",
-        timeout=15,
+        timeout=60,
     )
     if not content:
         return None, "procedural"
