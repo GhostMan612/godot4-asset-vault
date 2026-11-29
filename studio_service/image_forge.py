@@ -1,0 +1,796 @@
+# As Above, So Below. As Within, So Without.
+# The Future Dictates the Past and the Past is Always Present.
+
+"""Asset-planning + image generation agent for the Godot 4 asset vault forge.
+
+The LLM (Ollama) decides *what* to make: palette, sprite roster, prompts,
+backgrounds, splash screens and UI pieces. Deterministic code then produces
+the pixels through a pluggable backend chain:
+
+    comfyui  ->  api (OpenAI-compatible)  ->  diffusers  ->  procedural
+
+Every backend failure degrades to the procedural renderer, so a forge call
+always returns a valid, reproducible Godot-ready asset. Outputs default to
+``generated_bundles/`` inside the vault — never inside a consuming repo.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+
+from studio_service.android_apk_bundle import (
+    _ollama_chat,
+    expand_brief_via_local_llm,
+    hex_to_rgb,
+    render_button_sheet,
+    render_gradient_backdrop,
+)
+from studio_service.foundry_config import FoundryConfig
+
+FORGE_DIR = ROOT / "generated_bundles"
+
+SPRITE_CELL = 256
+SPRITE_COLS = 4
+SPRITE_ROWS = 2
+
+DEFAULT_SPRITES = ("player", "enemy", "prop")
+DEFAULT_BACKGROUNDS = ("title", "menu")
+DEFAULT_SPLASH = ("splash_phone", "android12_splash_mask")
+DEFAULT_UI = ("buttons_4state", "panel", "icon_set")
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", str(text).lower()).strip("_") or "asset"
+
+
+def resolve_output(value: str | Path | None, default_rel: str) -> Path:
+    """Resolve a caller-supplied output path. Relative paths stay inside the vault."""
+    if value is None or str(value).strip() == "":
+        return FORGE_DIR / default_rel
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
+
+
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _http_json(url: str, payload: dict | None = None, timeout: int = 60) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"}
+    if data is not None:
+        headers["Accept"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Asset planning (LLM structure, deterministic fallback)
+# ---------------------------------------------------------------------------
+
+def plan_assets(
+    brief: str,
+    app_name: str = "SovereignApp",
+    genre: str = "tactical",
+    cfg: FoundryConfig | None = None,
+) -> dict:
+    """Ask Ollama for an asset plan; always return a valid, bounded plan."""
+    c = cfg or FoundryConfig()
+    palette = expand_brief_via_local_llm(app_name, genre, brief, cfg=c)
+    plan = {
+        "app_name": app_name,
+        "genre": genre,
+        "brief": brief,
+        "palette": {k: palette[k] for k in ("primary", "secondary", "accent", "highlight", "mood", "tagline")},
+        "sprites": [
+            {"name": n, "prompt": f"{n} character, full body, centered", "frames": SPRITE_COLS * SPRITE_ROWS}
+            for n in DEFAULT_SPRITES
+        ],
+        "backgrounds": [
+            {"name": n, "prompt": f"{n} screen, {brief}", "width": 1080, "height": 1920}
+            for n in DEFAULT_BACKGROUNDS
+        ],
+        "splash": [{"name": n, "prompt": f"{n}, centered emblem, {brief}"} for n in DEFAULT_SPLASH],
+        "ui": [{"name": n, "prompt": f"{n} game UI, {brief}"} for n in DEFAULT_UI],
+        "source": "deterministic_fallback",
+    }
+
+    content = _ollama_chat(
+        c,
+        (
+            "Return compact STRICT JSON only: sprites (2-3 of {name,prompt,frames}), "
+            "backgrounds (2-3 names), splash (2 names), ui (2 names). "
+            "Slug-style names, short prompts, no markdown."
+        ),
+        f"App: {app_name}. Genre: {genre}. Brief: {brief}",
+        timeout=180,
+    )
+    if not content:
+        return plan
+    parsed: dict = {}
+    match = re.search(r"\{.*\}", content, flags=re.DOTALL)
+    if match:
+        try:
+            candidate = json.loads(match.group(0))
+            if isinstance(candidate, dict):
+                parsed = candidate
+        except json.JSONDecodeError:
+            pass
+    if not parsed:
+        # Small local models often emit YAML-ish `key: [...]` instead of JSON.
+        for key in ("sprites", "backgrounds", "splash", "ui"):
+            field = re.search(rf"\b{key}\s*:\s*(\[.*?\]|\{{.*?\}}|'[^']+'|\"[^\"]+\")", content, flags=re.IGNORECASE | re.DOTALL)
+            if not field:
+                continue
+            try:
+                parsed[key] = json.loads(field.group(1))
+            except json.JSONDecodeError:
+                continue
+
+    for key, default_key in (
+        ("sprites", "sprites"),
+        ("backgrounds", "backgrounds"),
+        ("splash", "splash"),
+        ("ui", "ui"),
+    ):
+        items = parsed.get(key)
+        if not isinstance(items, list):
+            continue
+        cleaned = []
+        for item in items[:4]:
+            if isinstance(item, str):
+                item = {"name": item}
+            if not isinstance(item, dict):
+                continue
+            name = slugify(item.get("name", default_key))
+            prompt = str(item.get("prompt", f"{name} asset"))[:240]
+            entry = {"name": name, "prompt": prompt}
+            if key == "sprites":
+                try:
+                    entry["frames"] = min(16, max(2, int(item.get("frames", SPRITE_COLS * SPRITE_ROWS))))
+                except (TypeError, ValueError):
+                    entry["frames"] = SPRITE_COLS * SPRITE_ROWS
+            if key == "backgrounds":
+                entry["width"] = min(2560, max(256, int(item.get("width", 1080))))
+                entry["height"] = min(2560, max(256, int(item.get("height", 1920))))
+            cleaned.append(entry)
+        if cleaned:
+            plan[key] = cleaned
+    plan["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}"
+    return plan
+
+
+# ---------------------------------------------------------------------------
+# Image backends
+# ---------------------------------------------------------------------------
+
+def _backend_available(name: str, cfg: FoundryConfig) -> bool:
+    if name == "comfyui":
+        try:
+            _http_json(f"{cfg.comfyui_url.rstrip('/')}/system_stats", timeout=2)
+            return True
+        except Exception:
+            return False
+    if name == "api":
+        return bool(os.environ.get("IMAGE_API_KEY") or os.environ.get("OPENAI_API_KEY"))
+    if name == "diffusers":
+        return bool(
+            importlib.util.find_spec("diffusers") and importlib.util.find_spec("torch")
+        )
+    return True
+
+
+def choose_backend(requested: str, cfg: FoundryConfig) -> str:
+    requested = requested.strip().lower()
+    if requested in ("comfyui", "api", "diffusers", "procedural"):
+        return requested
+    for candidate in ("comfyui", "api", "diffusers"):
+        if _backend_available(candidate, cfg):
+            return candidate
+    return "procedural"
+
+
+def _generate_via_api(
+    prompt: str,
+    output_path: Path,
+    width: int,
+    height: int,
+    cfg: FoundryConfig,
+) -> dict:
+    base = os.environ.get("IMAGE_API_URL", "").strip().rstrip("/")
+    key = (os.environ.get("IMAGE_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    if not base:
+        raise RuntimeError("IMAGE_API_URL is not configured")
+    if not key:
+        raise RuntimeError("IMAGE_API_KEY / OPENAI_API_KEY is not configured")
+    endpoint = base if base.endswith("/images/generations") else f"{base}/images/generations"
+    model = os.environ.get("IMAGE_API_MODEL", "gpt-image-1")
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "n": 1,
+        "size": f"{width}x{height}",
+        "response_format": "b64_json",
+    }
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    item = data["data"][0]
+    if item.get("b64_json"):
+        raw = base64.b64decode(item["b64_json"])
+    elif item.get("url"):
+        with urllib.request.urlopen(item["url"], timeout=120) as resp:
+            raw = resp.read()
+    else:
+        raise RuntimeError("image API response contained neither b64_json nor url")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(raw)
+    return {"backend": "api", "model": model, "endpoint": endpoint}
+
+
+def _generate_via_comfyui(
+    prompt: str,
+    negative_prompt: str,
+    output_path: Path,
+    width: int,
+    height: int,
+    steps: int,
+    cfg_guidance: float,
+    seed: int,
+    c: FoundryConfig,
+) -> dict:
+    import local_image_backend
+
+    res = local_image_backend.generate_via_comfyui(
+        prompt=prompt,
+        negative_prompt=negative_prompt,
+        output_path=output_path,
+        width=width,
+        height=height,
+        steps=steps,
+        cfg=cfg_guidance,
+        seed=seed,
+        comfy_url=c.comfyui_url,
+        checkpoint=os.environ.get("COMFYUI_CHECKPOINT", "sd_xl_base_1.0.safetensors"),
+    )
+    return {"backend": "comfyui", "checkpoint": res.get("checkpoint", ""), "seed": seed}
+
+
+def _generate_via_diffusers(
+    prompt: str,
+    negative_prompt: str,
+    output_path: Path,
+    width: int,
+    height: int,
+    steps: int,
+    cfg_guidance: float,
+    seed: int,
+) -> dict:
+    import local_image_backend
+
+    res = local_image_backend.generate_via_diffusers(
+        prompt=prompt,
+        negative_prompt=negative_prompt,
+        output_path=output_path,
+        width=width,
+        height=height,
+        steps=steps,
+        cfg=cfg_guidance,
+        seed=seed,
+        model_id=os.environ.get("LOCAL_DIFFUSERS_MODEL", "stabilityai/sdxl-turbo"),
+    )
+    return {"backend": "diffusers", "model_id": res.get("model_id", ""), "seed": seed}
+
+
+def _procedural_image(
+    prompt: str,
+    output_path: Path,
+    width: int,
+    height: int,
+    seed: int,
+    palette: dict | None,
+    chroma_key: bool,
+) -> dict:
+    pal = palette or {}
+    top = hex_to_rgb(pal.get("primary", "#141824"))
+    bot = hex_to_rgb(pal.get("secondary", "#26324A"))
+    accent = hex_to_rgb(pal.get("accent", "#E6A23C"))
+    highlight = hex_to_rgb(pal.get("highlight", "#4FD1C5"))
+
+    if chroma_key:
+        img = Image.new("RGBA", (width, height), (255, 0, 255, 255))
+    else:
+        img = render_gradient_backdrop(width, height, top, bot, accent, seed=seed).convert("RGBA")
+
+    draw = ImageDraw.Draw(img)
+    rng = np.random.default_rng(seed)
+    cx, cy = width / 2.0, height / 2.0
+    base = min(width, height)
+    for idx in range(4):
+        r = base * (0.11 + idx * 0.075)
+        color = accent if idx % 2 == 0 else highlight
+        alpha = 210 - idx * 30
+        draw.ellipse(
+            (cx - r, cy - r, cx + r, cy + r),
+            outline=(*color, alpha),
+            width=max(2, int(base * 0.006)),
+        )
+    for _ in range(9):
+        x = float(rng.integers(0, max(1, width)))
+        y = float(rng.integers(0, max(1, height)))
+        s = float(rng.integers(max(2, base // 30), max(3, base // 9)))
+        draw.polygon(
+            [(x, y - s), (x + s, y), (x, y + s), (x - s, y)],
+            outline=(*highlight, 150),
+        )
+    draw.line((cx - base * 0.22, cy, cx + base * 0.22, cy), fill=(*accent, 170), width=max(2, base // 90))
+    draw.line((cx, cy - base * 0.22, cx, cy + base * 0.22), fill=(*accent, 170), width=max(2, base // 90))
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    img.convert("RGB").save(output_path, format="PNG") if not chroma_key else img.save(output_path, format="PNG")
+    return {"backend": "procedural", "seed": seed}
+
+
+def generate_image(
+    prompt: str,
+    output_path: Path,
+    width: int = 1024,
+    height: int = 1024,
+    backend: str = "auto",
+    seed: int | None = None,
+    chroma_key: bool = False,
+    palette: dict | None = None,
+    negative_prompt: str | None = None,
+    steps: int = 24,
+    cfg_guidance: float = 6.5,
+    cfg: FoundryConfig | None = None,
+) -> dict:
+    """Generate one image through the best available backend, with fallback."""
+    c = cfg or FoundryConfig()
+    final_seed = int(seed) if seed is not None else int.from_bytes(
+        hashlib.sha256(f"{prompt}:{width}x{height}".encode("utf-8")).digest()[:4], "big"
+    )
+    chosen = choose_backend(backend, c)
+    chosen = c.image_backend.strip().lower() if chosen == "auto" and c.image_backend.strip().lower() in (
+        "comfyui", "api", "diffusers", "procedural"
+    ) else chosen
+    negative = negative_prompt or (
+        "grid lines, text, watermark, labels, drop shadow, blurry, low detail"
+    )
+    full_prompt = prompt
+    if chroma_key:
+        full_prompt += (
+            " Completely flat uniform solid magenta (#FF00FF) background, zero grid lines, "
+            "zero text, zero labels, zero floor shadows."
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    meta: dict = {}
+    error: str | None = None
+    try:
+        if chosen == "comfyui":
+            meta = _generate_via_comfyui(
+                full_prompt, negative, output_path, width, height, steps, cfg_guidance, final_seed, c
+            )
+        elif chosen == "api":
+            meta = _generate_via_api(full_prompt, output_path, width, height, c)
+        elif chosen == "diffusers":
+            meta = _generate_via_diffusers(
+                full_prompt, negative, output_path, width, height, steps, cfg_guidance, final_seed
+            )
+        else:
+            meta = _procedural_image(prompt, output_path, width, height, final_seed, palette, chroma_key)
+    except Exception as exc:
+        error = f"{chosen}: {exc}"
+        meta = _procedural_image(prompt, output_path, width, height, final_seed, palette, chroma_key)
+
+    source = meta.get("backend", chosen)
+    if error:
+        source = f"procedural_fallback({error})"
+    return {
+        "status": "ok",
+        "source": source,
+        "requested_backend": backend,
+        "path": str(output_path),
+        "width": width,
+        "height": height,
+        "seed": final_seed,
+        "sha256": sha256_of(output_path),
+        **{k: v for k, v in meta.items() if k != "backend"},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Sprite sheet processing (reuses the vault's deterministic chroma-key code)
+# ---------------------------------------------------------------------------
+
+def _chroma_key(img: Image.Image) -> Image.Image:
+    from pack_defect_anim_sheets import chroma_key_and_despill
+
+    return chroma_key_and_despill(img)
+
+
+def _normal_and_spec(img: Image.Image) -> tuple[Image.Image, Image.Image]:
+    from pack_defect_anim_sheets import build_normal_and_specular
+
+    return build_normal_and_specular(img)
+
+
+def _normalize_grid(sheet: Image.Image, cols: int, rows: int, cell: int) -> Image.Image:
+    w, h = sheet.size
+    src_cw, src_ch = w / cols, h / rows
+    canvas = Image.new("RGBA", (cell * cols, cell * rows), (0, 0, 0, 0))
+    margin = 10
+    target = cell - margin * 2
+    for row in range(rows):
+        for col in range(cols):
+            box = (
+                int(round(col * src_cw)) + 6,
+                int(round(row * src_ch)) + 6,
+                int(round((col + 1) * src_cw)) - 6,
+                int(round((row + 1) * src_ch)) - 6,
+            )
+            tile = _chroma_key(sheet.crop(box))
+            bbox = tile.getbbox()
+            if bbox is None:
+                continue
+            cropped = tile.crop(bbox)
+            scale = min(target / cropped.width, target / cropped.height)
+            nw = max(1, int(round(cropped.width * scale)))
+            nh = max(1, int(round(cropped.height * scale)))
+            resized = cropped.resize((nw, nh), Image.Resampling.NEAREST)
+            canvas.alpha_composite(resized, (col * cell + (cell - nw) // 2, row * cell + (cell - margin - nh)))
+    return canvas
+
+
+def _sprite_frames_resource(res_rel: str, name: str, cols: int, rows: int, cell: int, speed: float) -> str:
+    lines = [
+        "[gd_resource type=\"SpriteFrames\" load_steps=2 format=3]",
+        "",
+        f'[ext_resource type="Texture2D" path="{res_rel}" id="1_sheet"]',
+        "",
+    ]
+    for row in range(rows):
+        for col in range(cols):
+            sid = f"AtlasTexture_{col}_{row}"
+            lines.extend(
+                [
+                    f'[sub_resource type="AtlasTexture" id="{sid}"]',
+                    "atlas = ExtResource(\"1_sheet\")",
+                    f"region = Rect2({col * cell}, {row * cell}, {cell}, {cell})",
+                    "",
+                ]
+            )
+    load_steps = 2 + cols * rows
+    lines[0] = f'[gd_resource type="SpriteFrames" load_steps={load_steps} format=3]'
+    lines.append("[resource]")
+    lines.append("animations = [{")
+    lines.append('"frames": [')
+    for row in range(rows):
+        for col in range(cols):
+            lines.append("{")
+            lines.append('"duration": 1.0,')
+            lines.append(f'"texture": SubResource("AtlasTexture_{col}_{row}")')
+            lines.append("},")
+    if lines[-1] == ",":
+        lines[-1] = ""
+    lines.extend(
+        [
+            "],",
+            '"loop": true,',
+            f'"name": &"{slugify(name)}_move",',
+            f'"speed": {speed}',
+            "}]",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def forge_sprite_package(
+    brief: str,
+    name: str = "character",
+    output_root: str | Path | None = None,
+    cols: int = SPRITE_COLS,
+    rows: int = SPRITE_ROWS,
+    cell: int = SPRITE_CELL,
+    frame_speed: float = 6.0,
+    backend: str = "auto",
+    seed: int | None = None,
+    palette: dict | None = None,
+    cfg: FoundryConfig | None = None,
+) -> dict:
+    """Brief -> chroma-key sheet -> normalized atlas + normal/spec + SpriteFrames."""
+    c = cfg or FoundryConfig()
+    final_seed = int(seed) if seed is not None else abs(hash(f"{name}:{brief}")) % 100_000
+    slug = slugify(name)
+    out_dir = resolve_output(output_root, f"{slug}_sprites")
+    raw_dir = out_dir / "raw"
+    sprite_dir = out_dir / "sprites"
+    res_dir = out_dir / "resources"
+    for d in (raw_dir, sprite_dir, res_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    palette = palette or expand_brief_via_local_llm(slug.replace("_", " ").title(), brief, brief, cfg=c)
+    prompt = f"2.5D game sprite sheet, {slug.replace('_', ' ')}, {brief}, {cols}x{rows} grid of animation frames"
+    raw_path = raw_dir / f"{slug}_sheet_raw.png"
+    gen = generate_image(
+        prompt=prompt,
+        output_path=raw_path,
+        width=cols * cell,
+        height=rows * cell,
+        backend=backend,
+        seed=final_seed,
+        chroma_key=True,
+        palette=palette,
+        cfg=c,
+    )
+
+    with Image.open(raw_path) as im:
+        normalized = _normalize_grid(im.convert("RGBA"), cols, rows, cell)
+    sheet_path = sprite_dir / f"{slug}_sheet.png"
+    normalized.save(sheet_path, format="PNG")
+    normal_img, spec_img = _normal_and_spec(normalized)
+    normal_path = sprite_dir / f"{slug}_sheet_n.png"
+    spec_path = sprite_dir / f"{slug}_sheet_s.png"
+    normal_img.save(normal_path, format="PNG")
+    spec_img.save(spec_path, format="PNG")
+
+    frames_dir = sprite_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    frame_files: list[str] = []
+    for row in range(rows):
+        for col in range(cols):
+            fp = frames_dir / f"{slug}_f{len(frame_files):02d}.png"
+            normalized.crop((col * cell, row * cell, (col + 1) * cell, (row + 1) * cell)).save(fp, format="PNG")
+            frame_files.append(fp.relative_to(out_dir).as_posix())
+
+    try:
+        res_rel = f"res://{sheet_path.relative_to(ROOT).as_posix()}"
+    except ValueError:
+        # Output lives outside the vault (e.g. a caller-supplied staging dir).
+        # Keep an absolute path so the consuming project can relocate the sheet.
+        res_rel = sheet_path.resolve().as_posix()
+    tres = res_dir / f"{slug}_sprite_frames.tres"
+    tres.write_text(
+        _sprite_frames_resource(res_rel, slug, cols, rows, cell, frame_speed), encoding="utf-8"
+    )
+
+    manifest = {
+        "status": "ok",
+        "name": slug,
+        "brief": brief,
+        "sprite_sheet": sheet_path.relative_to(out_dir).as_posix(),
+        "normal_map": normal_path.relative_to(out_dir).as_posix(),
+        "specular_map": spec_path.relative_to(out_dir).as_posix(),
+        "sprite_frames": tres.relative_to(out_dir).as_posix(),
+        "frames": frame_files,
+        "grid": {"cols": cols, "rows": rows, "cell": cell},
+        "frame_speed": frame_speed,
+        "seed": final_seed,
+        "image_source": gen["source"],
+        "palette": palette,
+        "output_dir": str(out_dir),
+        "files": [
+            {"path": fp.relative_to(out_dir).as_posix(), "sha256": sha256_of(fp)}
+            for fp in sorted(out_dir.rglob("*"))
+            if fp.is_file()
+        ],
+    }
+    (out_dir / "pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest["file_count"] = len(manifest["files"])
+    return manifest
+
+
+# ---------------------------------------------------------------------------
+# Backgrounds, splash screens, UI kit
+# ---------------------------------------------------------------------------
+
+def forge_backgrounds(
+    brief: str,
+    output_root: str | Path | None = None,
+    backend: str = "auto",
+    seed: int | None = None,
+    palette: dict | None = None,
+    cfg: FoundryConfig | None = None,
+    specs: list[dict] | None = None,
+) -> dict:
+    c = cfg or FoundryConfig()
+    out_dir = resolve_output(output_root, "forge_backgrounds")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    specs = specs or [
+        {"name": "phone_title", "width": 1080, "height": 1920},
+        {"name": "phone_menu", "width": 1080, "height": 1920},
+        {"name": "feature_graphic", "width": 1024, "height": 500},
+        {"name": "tablet_title", "width": 1600, "height": 2560},
+    ]
+    records = []
+    for idx, spec in enumerate(specs):
+        name = slugify(spec.get("name", f"background_{idx}"))
+        w = min(2560, max(256, int(spec.get("width", 1080))))
+        h = min(2560, max(256, int(spec.get("height", 1920))))
+        final_seed = (seed if seed is not None else 1000 + idx) + idx
+        gen = generate_image(
+            prompt=f"{spec.get('prompt', name.replace('_', ' '))} background, {brief}",
+            output_path=out_dir / f"{name}.png",
+            width=w,
+            height=h,
+            backend=backend,
+            seed=final_seed,
+            chroma_key=False,
+            palette=palette,
+            cfg=c,
+        )
+        records.append({"name": name, **gen})
+    (out_dir / "pack_manifest.json").write_text(
+        json.dumps({"status": "ok", "backgrounds": records}, indent=2) + "\n", encoding="utf-8"
+    )
+    return {"status": "ok", "output_dir": str(out_dir), "backgrounds": records}
+
+
+def forge_splash_screens(
+    brief: str,
+    output_root: str | Path | None = None,
+    backend: str = "auto",
+    seed: int | None = None,
+    palette: dict | None = None,
+    cfg: FoundryConfig | None = None,
+) -> dict:
+    c = cfg or FoundryConfig()
+    out_dir = resolve_output(output_root, "forge_splash")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    specs = [
+        {"name": "splash_phone", "width": 1080, "height": 1920, "chroma": False},
+        {"name": "android12_splash_mask", "width": 1152, "height": 1152, "chroma": False},
+        {"name": "splash_icon_512", "width": 512, "height": 512, "chroma": True},
+        {"name": "social_preview", "width": 1200, "height": 630, "chroma": False},
+    ]
+    records = []
+    for idx, spec in enumerate(specs):
+        final_seed = (seed if seed is not None else 2000 + idx) + idx
+        gen = generate_image(
+            prompt=f"{spec['name'].replace('_', ' ')} centered emblem, {brief}",
+            output_path=out_dir / f"{spec['name']}.png",
+            width=spec["width"],
+            height=spec["height"],
+            backend=backend,
+            seed=final_seed,
+            chroma_key=spec["chroma"],
+            palette=palette,
+            cfg=c,
+        )
+        records.append({"name": spec["name"], **gen})
+    (out_dir / "pack_manifest.json").write_text(
+        json.dumps({"status": "ok", "splash": records}, indent=2) + "\n", encoding="utf-8"
+    )
+    return {"status": "ok", "output_dir": str(out_dir), "splash": records}
+
+
+def forge_ui_kit(
+    brief: str,
+    output_root: str | Path | None = None,
+    backend: str = "auto",
+    seed: int | None = None,
+    palette: dict | None = None,
+    cfg: FoundryConfig | None = None,
+) -> dict:
+    c = cfg or FoundryConfig()
+    out_dir = resolve_output(output_root, "forge_ui_kit")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pal = palette or expand_brief_via_local_llm("UI Kit", brief, brief, cfg=c)
+    accent = hex_to_rgb(pal["accent"])
+    secondary = hex_to_rgb(pal["secondary"])
+    highlight = hex_to_rgb(pal["highlight"])
+
+    sheets = {
+        "buttons_4state": render_button_sheet(accent, secondary, highlight),
+    }
+    panel = Image.new("RGBA", (640, 360), (0, 0, 0, 0))
+    d = ImageDraw.Draw(panel)
+    d.rounded_rectangle((12, 12, 628, 348), radius=28, fill=(*secondary, 230), outline=(*accent, 255), width=6)
+    d.rounded_rectangle((36, 36, 604, 96), radius=12, fill=(*accent, 210))
+    sheets["panel_640x360"] = panel
+
+    icon = Image.new("RGBA", (128, 128), (255, 0, 255, 255))
+    di = ImageDraw.Draw(icon)
+    di.ellipse((18, 18, 110, 110), outline=(*highlight, 255), width=7)
+    di.polygon([(64, 30), (94, 64), (64, 98), (34, 64)], fill=(*accent, 235))
+    sheets["icon_set_placeholder"] = icon
+
+    records = []
+    for name, img in sheets.items():
+        fp = out_dir / f"{name}.png"
+        img.save(fp, format="PNG")
+        records.append({"name": name, "path": str(fp), "sha256": sha256_of(fp)})
+
+    gen = generate_image(
+        prompt=f"mobile game UI icon set, {brief}",
+        output_path=out_dir / "icons_ai_sheet.png",
+        width=1024,
+        height=1024,
+        backend=backend,
+        seed=seed if seed is not None else 3000,
+        chroma_key=True,
+        palette=pal,
+        cfg=c,
+    )
+    records.append({"name": "icons_ai_sheet", **gen})
+    (out_dir / "pack_manifest.json").write_text(
+        json.dumps({"status": "ok", "ui": records, "palette": pal}, indent=2) + "\n", encoding="utf-8"
+    )
+    return {"status": "ok", "output_dir": str(out_dir), "ui": records}
+
+
+def run_self_test() -> dict:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="image_forge_selftest_") as tmp:
+        plan = plan_assets("self test brief", "SelfTest", "tactical")
+        assert plan["sprites"] and plan["backgrounds"]
+        sprite = forge_sprite_package(
+            "self test sprite", "test_unit", output_root=tmp, backend="procedural", seed=7
+        )
+        assert sprite["file_count"] >= 8
+        assert Path(sprite["output_dir"], "pack_manifest.json").is_file()
+        bg = forge_backgrounds("self test", output_root=tmp, backend="procedural", seed=7)
+        assert len(bg["backgrounds"]) == 4
+        sp = forge_splash_screens("self test", output_root=tmp, backend="procedural", seed=7)
+        assert len(sp["splash"]) == 4
+        ui = forge_ui_kit("self test", output_root=tmp, backend="procedural", seed=7)
+        assert len(ui["ui"]) >= 4
+    return {
+        "status": "ok",
+        "self_test": "passed",
+        "backends": ["comfyui", "api", "diffusers", "procedural"],
+        "env_vars": ["COMFYUI_URL", "COMFYUI_CHECKPOINT", "IMAGE_API_URL", "IMAGE_API_KEY", "IMAGE_API_MODEL", "LOCAL_DIFFUSERS_MODEL"],
+    }
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Godot asset forge image/asset planning agent.")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--plan", action="store_true")
+    parser.add_argument("--brief", default="")
+    parser.add_argument("--app", default="SovereignApp")
+    parser.add_argument("--genre", default="tactical")
+    parser.add_argument("--backend", default="auto")
+    args = parser.parse_args()
+    if args.self_test:
+        print(json.dumps(run_self_test(), indent=2))
+        return 0
+    if args.plan:
+        print(json.dumps(plan_assets(args.brief, args.app, args.genre), indent=2))
+        return 0
+    parser.error("Provide --self-test or --plan")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

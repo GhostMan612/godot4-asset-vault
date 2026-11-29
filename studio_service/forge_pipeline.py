@@ -1,0 +1,307 @@
+# As Above, So Below. As Within, So Without.
+# The Future Dictates the Past and the Past is Always Present.
+
+"""One-call autonomous asset forge pipeline.
+
+A brief goes in; a complete Godot-ready asset pack comes out:
+
+    plan (Ollama) -> sprites -> backgrounds -> splash -> UI -> audio -> Play Store bundle -> ZIP + manifest
+
+Every stage writes into a vault-owned output directory so a consuming repo
+never gets its own working tree polluted with generated artifacts.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio_service.android_apk_bundle import (
+    BUNDLES_DIR,
+    generate_android_apk_package,
+    slugify,
+    synthesize_bgm_loop,
+    synthesize_ui_sfx,
+)
+from studio_service.foundry_config import FoundryConfig, check_environment
+from studio_service.image_forge import (
+    FORGE_DIR,
+    forge_backgrounds,
+    forge_splash_screens,
+    forge_sprite_package,
+    forge_ui_kit,
+    plan_assets,
+    resolve_output,
+    sha256_of,
+)
+from studio_service.tcs_audio_bridge import probe_tcs, tcs_generate_pack
+
+DEFAULT_SFX = ("tap", "swipe", "confirm", "back", "error", "unlock")
+DEFAULT_BGM = ("title_theme", "menu_ambient", "gameplay_bgm")
+
+
+def forge_status(cfg: FoundryConfig | None = None) -> dict:
+    """Report forge readiness: local paths, live services and available backends."""
+    c = cfg or FoundryConfig()
+    env = check_environment(c)
+    tcs = probe_tcs(c)
+    from studio_service.image_forge import choose_backend, _backend_available
+
+    auto_backend = choose_backend("auto", c)
+    return {
+        "status": "ok",
+        "forge_root": str(ROOT),
+        "default_output": str(FORGE_DIR),
+        "config": env["config"],
+        "paths": env["paths"],
+        "services": env["services"],
+        "tcs": {
+            "daw_ipc_online": tcs["tcs_daw_ipc_online"],
+            "rest_online": tcs["tcs_rest_online"],
+            "mcp_online": tcs["tcs_mcp_online"],
+        },
+        "image_backends": {name: _backend_available(name, c) for name in ("comfyui", "api", "diffusers", "procedural")},
+        "image_backend_selected": auto_backend,
+        "audio_sources": ["tcs_daw_ipc", "tcs_mcp_http", "tcs_mcp_stdio", "tcs_rest", "numpy_lufs_synth"],
+    }
+
+
+def forge_plan(brief: str, app_name: str = "SovereignApp", genre: str = "tactical", cfg: FoundryConfig | None = None) -> dict:
+    c = cfg or FoundryConfig()
+    plan = plan_assets(brief, app_name, genre, cfg=c)
+    return {"status": "ok", "plan": plan, "planned_asset_count": sum(len(plan[k]) for k in ("sprites", "backgrounds", "splash", "ui")) + len(DEFAULT_SFX) + len(DEFAULT_BGM)}
+
+
+def forge_audio_pack(
+    brief: str,
+    output_root: str | Path | None = None,
+    sfx_kinds: list[str] | None = None,
+    bgm_tracks: list[str] | None = None,
+    cfg: FoundryConfig | None = None,
+) -> dict:
+    """Generate a mastered SFX + BGM pack through TCS with NumPy fallback."""
+    c = cfg or FoundryConfig()
+    out_dir = resolve_output(output_root, "forge_audio")
+    sfx_dir = out_dir / "sfx"
+    bgm_dir = out_dir / "bgm"
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    bgm_dir.mkdir(parents=True, exist_ok=True)
+
+    sfx_records = [
+        synthesize_ui_sfx(kind, sfx_dir / f"ui_{kind}.wav", cfg=c)
+        for kind in (sfx_kinds or list(DEFAULT_SFX))
+    ]
+    bgm_records = [
+        synthesize_bgm_loop(track, bgm_dir / f"{track}.wav", duration_s=8.0, cfg=c)
+        for track in (bgm_tracks or list(DEFAULT_BGM))
+    ]
+    manifest = {
+        "status": "ok",
+        "brief": brief,
+        "output_dir": str(out_dir),
+        "sfx": sfx_records,
+        "bgm": bgm_records,
+        "engines": sorted({r["engine"] for r in sfx_records + bgm_records}),
+        "tcs_pack": tcs_generate_pack(out_dir / "tcs_export", cfg=c),
+    }
+    (out_dir / "pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest["sfx_count"] = len(sfx_records)
+    manifest["bgm_count"] = len(bgm_records)
+    return manifest
+
+
+def _collect_artifacts(stage: Path) -> list[dict]:
+    return [
+        {
+            "path": fp.relative_to(stage).as_posix(),
+            "bytes": fp.stat().st_size,
+            "sha256": sha256_of(fp),
+        }
+        for fp in sorted(stage.rglob("*"))
+        if fp.is_file()
+    ]
+
+
+def forge_full_package(
+    brief: str,
+    app_name: str = "SovereignApp",
+    package_id: str = "com.sovereign.app",
+    genre: str = "tactical",
+    output_root: str | Path | None = None,
+    backend: str = "auto",
+    seed: int | None = None,
+    include_play_store: bool = True,
+    cfg: FoundryConfig | None = None,
+) -> dict:
+    """Brief -> complete asset forge pack (images, audio, Play Store, ZIP)."""
+    c = cfg or FoundryConfig()
+    slug = slugify(app_name)
+    out_dir = resolve_output(output_root, f"{slug}_forge_pack")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    final_seed = int(seed) if seed is not None else int.from_bytes(
+        hashlib.sha256(brief.encode("utf-8")).digest()[:4], "big"
+    )
+
+    plan = plan_assets(brief, app_name, genre, cfg=c)
+    palette = plan["palette"]
+
+    sprites = [
+        forge_sprite_package(
+            brief=f"{brief} | {item.get('prompt', item['name'])}",
+            name=item["name"],
+            output_root=out_dir / "sprites",
+            backend=backend,
+            seed=final_seed + i,
+            palette=palette,
+            cfg=c,
+        )
+        for i, item in enumerate(plan["sprites"][:4])
+    ]
+
+    backgrounds = forge_backgrounds(
+        brief,
+        output_root=out_dir / "backgrounds",
+        backend=backend,
+        seed=final_seed + 100,
+        palette=palette,
+        cfg=c,
+        specs=[
+            {"name": item["name"], "prompt": item["prompt"], "width": item["width"], "height": item["height"]}
+            for item in plan["backgrounds"]
+        ],
+    )
+    splash = forge_splash_screens(
+        brief, output_root=out_dir / "splash", backend=backend, seed=final_seed + 200, palette=palette, cfg=c
+    )
+    ui = forge_ui_kit(brief, output_root=out_dir / "ui", backend=backend, seed=final_seed + 300, palette=palette, cfg=c)
+    audio = forge_audio_pack(brief, output_root=out_dir / "audio", cfg=c)
+
+    play_store = None
+    if include_play_store:
+        play_store = generate_android_apk_package(
+            app_name=app_name,
+            package_id=package_id,
+            genre=genre,
+            brief=brief,
+            output_dir=out_dir / "android",
+            cfg=c,
+            palette=palette,
+        )
+
+    manifest = {
+        "status": "ok",
+        "forge": "godot4-asset-vault",
+        "app_name": app_name,
+        "package_id": package_id,
+        "genre": genre,
+        "brief": brief,
+        "seed": final_seed,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "plan_source": plan["source"],
+        "palette": palette,
+        "sprite_count": len(sprites),
+        "sprites": [{"name": s["name"], "image_source": s["image_source"], "file_count": s["file_count"]} for s in sprites],
+        "backgrounds": [{"name": b["name"], "source": b["source"]} for b in backgrounds["backgrounds"]],
+        "splash": [{"name": s["name"], "source": s["source"]} for s in splash["splash"]],
+        "ui_count": len(ui["ui"]),
+        "audio_engines": audio["engines"],
+        "audio_sfx_count": audio["sfx_count"],
+        "audio_bgm_count": audio["bgm_count"],
+        "play_store": play_store,
+        "output_dir": str(out_dir),
+    }
+    manifest_path = out_dir / "forge_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    zip_path = out_dir.parent / f"{slug}_forge_pack.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for fp in sorted(out_dir.rglob("*")):
+            if fp.is_file():
+                zf.write(fp, (Path(slug) / fp.relative_to(out_dir)).as_posix())
+
+    artifacts = _collect_artifacts(out_dir)
+    manifest["artifacts"] = artifacts
+    manifest["artifact_count"] = len(artifacts)
+    manifest["zip_path"] = str(zip_path)
+    manifest["zip_sha256"] = sha256_of(zip_path)
+    manifest["zip_size_mb"] = round(zip_path.stat().st_size / (1024 * 1024), 2)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def run_self_test() -> dict:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="forge_pipeline_selftest_") as tmp:
+        cfg = FoundryConfig()
+        status = forge_status(cfg)
+        assert status["status"] == "ok" and status["image_backends"]["procedural"]
+        plan = forge_plan("self test tactical game", "SelfTest", "tactical", cfg=cfg)
+        assert plan["planned_asset_count"] >= 10
+        audio = forge_audio_pack("self test", output_root=tmp, sfx_kinds=["tap"], bgm_tracks=["title_theme"], cfg=cfg)
+        assert audio["sfx_count"] == 1 and audio["bgm_count"] == 1
+        res = forge_full_package(
+            "self test gothic tactical game",
+            app_name="SelfTestForge",
+            package_id="com.sovereign.selftestforge",
+            genre="gothic tactical",
+            output_root=tmp,
+            backend="procedural",
+            seed=11,
+            cfg=cfg,
+        )
+        assert res["status"] == "ok"
+        assert res["play_store"]["play_store_compliant"] is True
+        assert res["artifact_count"] >= 30
+        assert Path(res["zip_path"]).is_file()
+    return {
+        "status": "ok",
+        "self_test": "passed",
+        "stages": ["plan", "sprites", "backgrounds", "splash", "ui", "audio", "play_store", "zip", "manifest"],
+    }
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Autonomous Godot asset forge pipeline.")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--brief", default="")
+    parser.add_argument("--app", default="SovereignApp")
+    parser.add_argument("--package-id", default="com.sovereign.app")
+    parser.add_argument("--genre", default="tactical")
+    parser.add_argument("--backend", default="auto")
+    parser.add_argument("--output", default=None)
+    args = parser.parse_args()
+    if args.self_test:
+        print(json.dumps(run_self_test(), indent=2))
+        return 0
+    if args.status:
+        print(json.dumps(forge_status(), indent=2))
+        return 0
+    if not args.brief:
+        parser.error("Provide --brief, --status or --self-test")
+        return 2
+    result = forge_full_package(
+        args.brief,
+        app_name=args.app,
+        package_id=args.package_id,
+        genre=args.genre,
+        output_root=args.output,
+        backend=args.backend,
+    )
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

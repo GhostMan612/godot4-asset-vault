@@ -22,6 +22,8 @@ from studio_service.android_apk_bundle import (
     synthesize_bgm_loop,
     synthesize_ui_sfx,
 )
+from studio_service.forge_pipeline import forge_audio_pack, forge_full_package, forge_status
+from studio_service.image_forge import forge_backgrounds, forge_splash_screens, forge_sprite_package, forge_ui_kit
 
 
 class VaultAPIHandler(BaseHTTPRequestHandler):
@@ -51,7 +53,10 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/health":
-            self._send_json(200, {"status": "ok", "service": "godot4-asset-vault-foundry"})
+            self._send_json(200, {"status": "ok", "service": "godot4-asset-vault-forge"})
+            return
+        if parsed.path == "/api/v1/forge/status":
+            self._send_json(200, forge_status())
             return
         if parsed.path.startswith("/api/v1/bundles/"):
             fname = Path(parsed.path).name
@@ -112,6 +117,66 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
                 res = synthesize_bgm_loop(track, out_path, duration_s=dur)
                 res["download_url"] = f"/api/v1/bundles/{out_path.name}"
                 self._send_json(200, res)
+                return
+
+            if parsed.path == "/api/v1/forge/sprite-package":
+                self._send_json(200, forge_sprite_package(
+                    brief=str(body.get("brief", "")),
+                    name=str(body.get("name", "character")),
+                    output_root=body.get("output_root"),
+                    backend=str(body.get("backend", "auto")),
+                    seed=body.get("seed"),
+                ))
+                return
+
+            if parsed.path == "/api/v1/forge/backgrounds":
+                self._send_json(200, forge_backgrounds(
+                    brief=str(body.get("brief", "")),
+                    output_root=body.get("output_root"),
+                    backend=str(body.get("backend", "auto")),
+                    seed=body.get("seed"),
+                    specs=body.get("specs"),
+                ))
+                return
+
+            if parsed.path == "/api/v1/forge/splash":
+                self._send_json(200, forge_splash_screens(
+                    brief=str(body.get("brief", "")),
+                    output_root=body.get("output_root"),
+                    backend=str(body.get("backend", "auto")),
+                    seed=body.get("seed"),
+                ))
+                return
+
+            if parsed.path == "/api/v1/forge/ui-kit":
+                self._send_json(200, forge_ui_kit(
+                    brief=str(body.get("brief", "")),
+                    output_root=body.get("output_root"),
+                    backend=str(body.get("backend", "auto")),
+                    seed=body.get("seed"),
+                ))
+                return
+
+            if parsed.path == "/api/v1/forge/audio-pack":
+                self._send_json(200, forge_audio_pack(
+                    brief=str(body.get("brief", "")),
+                    output_root=body.get("output_root"),
+                    sfx_kinds=body.get("sfx_kinds"),
+                    bgm_tracks=body.get("bgm_tracks"),
+                ))
+                return
+
+            if parsed.path == "/api/v1/forge/full-package":
+                self._send_json(200, forge_full_package(
+                    brief=str(body.get("brief", "")),
+                    app_name=str(body.get("app_name", "SovereignApp")),
+                    package_id=str(body.get("package_id", "com.sovereign.app")),
+                    genre=str(body.get("genre", "tactical")),
+                    output_root=body.get("output_root"),
+                    backend=str(body.get("backend", "auto")),
+                    seed=body.get("seed"),
+                    include_play_store=bool(body.get("include_play_store", True)),
+                ))
                 return
 
             self._send_json(404, {"error": "not_found"})

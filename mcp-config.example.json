@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "asset-forge": {
+      "command": "python",
+      "args": ["C:/godot4-asset-vault/tools/audio_studio_mcp_server.py"],
+      "env": {
+        "LOCAL_LLM_URL": "http://127.0.0.1:11450",
+        "LOCAL_LLM_MODEL": "qwen2.5:3b",
+        "OLLAMA_MODELS": "D:\\ollama\\models",
+        "VENV_HUB_DIR": "C:\\venv-hub"
+      }
+    }
+  }
+}

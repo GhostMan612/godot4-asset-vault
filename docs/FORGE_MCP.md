@@ -1,0 +1,188 @@
+# Autonomous Asset Forge — MCP setup
+
+`godot4-asset-vault` is not just a folder of sprites. It is a **standalone asset
+forge daemon** that any repo can attach to over MCP. The consuming repo never
+generates assets in its own working tree: the forge decides what to make with a
+local LLM, produces the pixels/audio/bundles, writes them to vault-owned output
+directories, and returns Godot-ready paths plus SHA-256 manifests.
+
+```
+any repo / agent
+      |  MCP (stdio or HTTP JSON-RPC)
+      v
+godot4-asset-vault forge
+      |-- Ollama 127.0.0.1:11450  -> plan, palette, prompts, SVG emblem
+      |-- image backends          -> comfyui | api | diffusers | procedural
+      |-- Toxic Creationz Studio  -> DAW IPC 9450 / MCP / REST -> NumPy LUFS fallback
+      |-- deterministic packers   -> chroma key, atlas, normal/spec, SpriteFrames, WAV
+      v
+C:\godot4-asset-vault\generated_bundles\  (gitignored)
+```
+
+## 1. Attach from any repo (stdio — canonical MCP)
+
+Add this to your MCP client config (Claude Desktop, OpenCode, Cursor, etc.):
+
+```json
+{
+  "mcpServers": {
+    "asset-forge": {
+      "command": "python",
+      "args": ["C:/godot4-asset-vault/tools/audio_studio_mcp_server.py"],
+      "env": {
+        "LOCAL_LLM_URL": "http://127.0.0.1:11450",
+        "LOCAL_LLM_MODEL": "qwen2.5:3b",
+        "OLLAMA_MODELS": "D:\\ollama\\models"
+      }
+    }
+  }
+}
+```
+
+A copy is checked in at `mcp-config.example.json`. The server is rooted on
+`__file__`, not on the caller's cwd, so it works from any directory.
+
+Verify:
+
+```bash
+python tools/audio_studio_mcp_server.py --self-test
+```
+
+Optional HTTP JSON-RPC endpoint for services that cannot spawn stdio:
+
+```bash
+python tools/audio_studio_mcp_server.py --http --port 8790
+# GET  /health  -> status
+# GET  /tools   -> tool listing
+# POST /mcp     -> JSON-RPC 2.0 (initialize, ping, tools/list, tools/call)
+```
+
+The REST forge API is also available on `127.0.0.1:8787`
+(`python studio_service/vault_rest_api.py`).
+
+## 2. Tool catalog (20 tools)
+
+### Forge — the autonomous pipeline
+| Tool | What it does |
+| --- | --- |
+| `forge_status` | Config, live Ollama/TCS/ComfyUI status, available image backends |
+| `forge_plan` | Brief -> LLM asset plan (palette, sprites, backgrounds, splash, UI) |
+| `forge_sprite_package` | Brief -> chroma-key sheet, atlas, normal/spec maps, SpriteFrames `.tres` |
+| `forge_backgrounds` | Themed backgrounds / feature graphic at exact Play-Store sizes |
+| `forge_splash_screens` | Splash screens, Android 12 mask, launcher icon, social preview |
+| `forge_ui_kit` | 4-state buttons, panels, icons |
+| `forge_audio_pack` | SFX/BGM via TCS with `-16 LUFS` NumPy fallback |
+| `forge_full_package` | **One call:** plan + all of the above + Play Store ZIP + SHA-256 manifest |
+| `tcs_probe` | Probe DAW IPC, REST and MCP; list expected TCS tool names |
+
+### Studio — individual primitives
+`list_backends`, `generate_cue_sheet`, `synthesize_sfx`, `master_audio`,
+`tts_synthesize`, `pack_cues`, `generate_sheet_image`,
+`generate_android_apk_package`, `generate_background_asset`,
+`synthesize_ui_sfx`, `synthesize_bgm_loop`.
+
+## 3. One-call example
+
+Call `forge_full_package` with:
+
+```json
+{
+  "brief": "gothic archive investigation tactics game",
+  "app_name": "Sovereign Archive",
+  "package_id": "com.sovereign.archive",
+  "genre": "gothic tactical",
+  "backend": "auto",
+  "seed": 1337
+}
+```
+
+Result highlights:
+
+```json
+{
+  "status": "ok",
+  "play_store": { "play_store_compliant": true, "file_count": 48 },
+  "sprite_count": 3,
+  "audio_engines": ["numpy_lufs_synth"],
+  "artifact_count": 90,
+  "zip_path": "C:\\godot4-asset-vault\\generated_bundles\\sovereign_archive_forge_pack.zip",
+  "zip_sha256": "..."
+}
+```
+
+Output layout (`generated_bundles/<slug>_forge_pack/`):
+
+```
+forge_manifest.json        # full artifact list + hashes + provenance
+sprites/<name>/            # raw/, sprites/ (+ frames/), resources/*.tres
+backgrounds/               # phone/tablet/feature images + manifest
+splash/                    # splash screens, mask, icon, social preview
+ui/                        # buttons, panels, icons + manifest
+audio/                     # sfx/, bgm/, pack_manifest.json
+android/                   # Play Store bundle ZIP
+```
+
+Pass `output_root` to redirect to an absolute staging directory if you want the
+artifacts copied elsewhere; relative paths are resolved inside the vault.
+
+## 4. Image backend chain
+
+`backend: "auto"` selects the first available:
+
+1. **ComfyUI** — `COMFYUI_URL` (default `http://127.0.0.1:8188`),
+   `COMFYUI_CHECKPOINT`. Uses the existing SDXL workflow.
+2. **API** — `IMAGE_API_URL` + `IMAGE_API_KEY` (or `OPENAI_API_KEY`),
+   optional `IMAGE_API_MODEL`. OpenAI-compatible `/images/generations`;
+   accepts `b64_json` or `url` responses.
+3. **Diffusers** — `LOCAL_DIFFUSERS_MODEL` (default `stabilityai/sdxl-turbo`),
+   requires `torch` + `diffusers` in the active Python.
+4. **Procedural** — always available. Deterministic gradient + geometric motif,
+   with magenta chroma-key background for sprites.
+
+Any backend error degrades to procedural and the manifest records the reason.
+LLM calls (planning, palette, emblem SVG) time out at 60 s for CPU inference.
+
+## 5. Toxic Creationz Studio audio
+
+The bridge uses the **real TCS tool names and argument shapes**:
+
+| Purpose | TCS MCP tool | DAW IPC method |
+| --- | --- | --- |
+| Game SFX batch | `forge_game_sfx_batch` | `game.forge_sfx_batch` |
+| UI sound bank | `forge_ui_sound_bank` | `sfx.render_ui_bank` |
+| BGM arrangement | `generate_bgm_arrangement` | `bgm.generate` |
+| Seamless loop | `export_seamless_game_loop` | `audio.export_seamless_loop` |
+| Adaptive stems | `export_adaptive_bgm_stems` | `game.export_adaptive_stems` |
+| Godot audio pack | `export_godot_audio_pack` | `game.export_godot_pack` |
+| AI stem | `generate_ai_audio_stem` | out-of-process worker |
+
+Transport order: **direct DAW IPC (`127.0.0.1:9450`) -> MCP HTTP -> MCP stdio ->
+REST -> NumPy LUFS fallback**. The direct IPC path needs no `fastmcp` install —
+it speaks the DAW's newline-delimited JSON-RPC itself. Override with
+`TCS_DAW_HOST`, `TCS_DAW_PORT`, `TCS_MCP_URL`, `TCS_MCP_CMD`, `TCS_MCP_TOOL`,
+`TCS_RENDER_ENDPOINT`.
+
+When the DAW is closed, every audio request cleanly falls back to deterministic
+`-16 LUFS` synthesis, so the forge never fails on a missing service.
+
+## 6. Environment reference
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LOCAL_LLM_URL` | `http://127.0.0.1:11450` | Ollama endpoint |
+| `LOCAL_LLM_MODEL` | `qwen2.5:3b` | installed local model |
+| `OLLAMA_MODELS` | `D:\ollama\models` | model storage |
+| `COMFYUI_URL` / `COMFYUI_CHECKPOINT` | `...:8188` / SDXL | diffusion backend |
+| `IMAGE_API_URL` / `IMAGE_API_KEY` / `IMAGE_API_MODEL` | unset | cloud image API |
+| `LOCAL_DIFFUSERS_MODEL` | `stabilityai/sdxl-turbo` | local diffusion |
+| `TCS_API_URL` | `http://127.0.0.1:8000` | TCS REST |
+| `TCS_DAW_HOST` / `TCS_DAW_PORT` | `127.0.0.1` / `9450` | DAW IPC |
+| `VAULT_API_HOST` / `VAULT_API_PORT` | `127.0.0.1` / `8787` | REST forge |
+| `VENV_HUB_DIR` | `C:\venv-hub` | shared Python env |
+
+## 7. Design rule
+
+LLMs decide **structure, palette, prompts and metadata**. Deterministic code
+produces **every byte** of the shipped assets. Same brief + seed + backend
+state => reproducible pack. `generated_bundles/` is gitignored; no generated
+ZIP is ever committed.

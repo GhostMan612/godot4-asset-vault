@@ -31,7 +31,16 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _ollama_base_url() -> str:
-    value = os.environ.get("OLLAMA_HOST", "http://localhost:11434").strip()
+    """Local LLM endpoint. Foundry config is canonical; never hardcode 11434."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        from studio_service.foundry_config import FoundryConfig
+
+        value = os.environ.get("LOCAL_LLM_URL") or FoundryConfig().ollama_url
+    except Exception:
+        value = os.environ.get("LOCAL_LLM_URL", "http://127.0.0.1:11450")
+    value = str(value).strip()
     if "://" not in value:
         value = "http://" + value
     return value.rstrip("/")
@@ -462,6 +471,110 @@ def generate_sheet_image(arguments: dict) -> dict:
     )
 
 
+# ---------------------------------------------------------------------------
+# Autonomous forge tools (repo-agnostic; outputs stay in the vault)
+# ---------------------------------------------------------------------------
+
+def _forge_module(module_name: str):
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import importlib
+
+    return importlib.import_module(f"studio_service.{module_name}")
+
+
+def _forge_cfg():
+    return _forge_module("foundry_config").FoundryConfig()
+
+
+def forge_status_tool(arguments: dict) -> dict:
+    return _forge_module("forge_pipeline").forge_status(_forge_cfg())
+
+
+def forge_plan_tool(arguments: dict) -> dict:
+    pipeline = _forge_module("forge_pipeline")
+    return pipeline.forge_plan(
+        brief=str(arguments.get("brief", "")),
+        app_name=str(arguments.get("app_name", "SovereignApp")),
+        genre=str(arguments.get("genre", "tactical")),
+        cfg=_forge_cfg(),
+    )
+
+
+def forge_sprite_package_tool(arguments: dict) -> dict:
+    return _forge_module("image_forge").forge_sprite_package(
+        brief=str(arguments.get("brief", "")),
+        name=str(arguments.get("name", "character")),
+        output_root=arguments.get("output_root"),
+        cols=int(arguments.get("cols", 4)),
+        rows=int(arguments.get("rows", 2)),
+        cell=int(arguments.get("cell", 256)),
+        frame_speed=float(arguments.get("frame_speed", 6.0)),
+        backend=str(arguments.get("backend", "auto")),
+        seed=arguments.get("seed"),
+        cfg=_forge_cfg(),
+    )
+
+
+def forge_background_tool(arguments: dict) -> dict:
+    return _forge_module("image_forge").forge_backgrounds(
+        brief=str(arguments.get("brief", "")),
+        output_root=arguments.get("output_root"),
+        backend=str(arguments.get("backend", "auto")),
+        seed=arguments.get("seed"),
+        specs=arguments.get("specs"),
+        cfg=_forge_cfg(),
+    )
+
+
+def forge_splash_tool(arguments: dict) -> dict:
+    return _forge_module("image_forge").forge_splash_screens(
+        brief=str(arguments.get("brief", "")),
+        output_root=arguments.get("output_root"),
+        backend=str(arguments.get("backend", "auto")),
+        seed=arguments.get("seed"),
+        cfg=_forge_cfg(),
+    )
+
+
+def forge_ui_kit_tool(arguments: dict) -> dict:
+    return _forge_module("image_forge").forge_ui_kit(
+        brief=str(arguments.get("brief", "")),
+        output_root=arguments.get("output_root"),
+        backend=str(arguments.get("backend", "auto")),
+        seed=arguments.get("seed"),
+        cfg=_forge_cfg(),
+    )
+
+
+def forge_audio_pack_tool(arguments: dict) -> dict:
+    return _forge_module("forge_pipeline").forge_audio_pack(
+        brief=str(arguments.get("brief", "")),
+        output_root=arguments.get("output_root"),
+        sfx_kinds=arguments.get("sfx_kinds"),
+        bgm_tracks=arguments.get("bgm_tracks"),
+        cfg=_forge_cfg(),
+    )
+
+
+def forge_full_package_tool(arguments: dict) -> dict:
+    return _forge_module("forge_pipeline").forge_full_package(
+        brief=str(arguments.get("brief", "")),
+        app_name=str(arguments.get("app_name", "SovereignApp")),
+        package_id=str(arguments.get("package_id", "com.sovereign.app")),
+        genre=str(arguments.get("genre", "tactical")),
+        output_root=arguments.get("output_root"),
+        backend=str(arguments.get("backend", "auto")),
+        seed=arguments.get("seed"),
+        include_play_store=bool(arguments.get("include_play_store", True)),
+        cfg=_forge_cfg(),
+    )
+
+
+def tcs_probe_tool(arguments: dict) -> dict:
+    return _forge_module("tcs_audio_bridge").probe_tcs(_forge_cfg())
+
+
 TOOLS: dict[str, dict] = {
     "list_backends": {
         "description": "Report which audio backends and executables are available.",
@@ -617,6 +730,123 @@ TOOLS: dict[str, dict] = {
             },
         },
         "handler": foundry_bgm,
+    },
+    "forge_status": {
+        "description": "Report forge readiness: config, live Ollama/TCS/ComfyUI services and image backends.",
+        "input_schema": {"type": "object", "properties": {}},
+        "handler": forge_status_tool,
+    },
+    "forge_plan": {
+        "description": "Turn a brief into an LLM-planned asset manifest (palette, sprites, backgrounds, splash, UI) without generating pixels.",
+        "input_schema": {
+            "type": "object",
+            "required": ["brief"],
+            "properties": {
+                "brief": {"type": "string"},
+                "app_name": {"type": "string"},
+                "genre": {"type": "string"},
+            },
+        },
+        "handler": forge_plan_tool,
+    },
+    "forge_sprite_package": {
+        "description": "Generate a 2.5D sprite package: chroma-key sheet, normalized atlas, normal/specular maps and a Godot SpriteFrames resource.",
+        "input_schema": {
+            "type": "object",
+            "required": ["brief"],
+            "properties": {
+                "brief": {"type": "string"},
+                "name": {"type": "string"},
+                "output_root": {"type": "string"},
+                "cols": {"type": "integer"},
+                "rows": {"type": "integer"},
+                "cell": {"type": "integer"},
+                "frame_speed": {"type": "number"},
+                "backend": {"type": "string", "enum": ["auto", "comfyui", "api", "diffusers", "procedural"]},
+                "seed": {"type": "integer"},
+            },
+        },
+        "handler": forge_sprite_package_tool,
+    },
+    "forge_backgrounds": {
+        "description": "Generate themed background/feature images at Play-Store and game resolutions.",
+        "input_schema": {
+            "type": "object",
+            "required": ["brief"],
+            "properties": {
+                "brief": {"type": "string"},
+                "output_root": {"type": "string"},
+                "backend": {"type": "string"},
+                "seed": {"type": "integer"},
+                "specs": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+        "handler": forge_background_tool,
+    },
+    "forge_splash_screens": {
+        "description": "Generate splash screens, Android 12 splash mask, launcher icon and social preview.",
+        "input_schema": {
+            "type": "object",
+            "required": ["brief"],
+            "properties": {
+                "brief": {"type": "string"},
+                "output_root": {"type": "string"},
+                "backend": {"type": "string"},
+                "seed": {"type": "integer"},
+            },
+        },
+        "handler": forge_splash_tool,
+    },
+    "forge_ui_kit": {
+        "description": "Generate a UI kit: 4-state buttons, panels, icons and an AI icon sheet.",
+        "input_schema": {
+            "type": "object",
+            "required": ["brief"],
+            "properties": {
+                "brief": {"type": "string"},
+                "output_root": {"type": "string"},
+                "backend": {"type": "string"},
+                "seed": {"type": "integer"},
+            },
+        },
+        "handler": forge_ui_kit_tool,
+    },
+    "forge_audio_pack": {
+        "description": "Generate a mastered SFX/BGM pack via Toxic Creationz Studio MCP/IPC with NumPy LUFS fallback.",
+        "input_schema": {
+            "type": "object",
+            "required": ["brief"],
+            "properties": {
+                "brief": {"type": "string"},
+                "output_root": {"type": "string"},
+                "sfx_kinds": {"type": "array", "items": {"type": "string"}},
+                "bgm_tracks": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        "handler": forge_audio_pack_tool,
+    },
+    "forge_full_package": {
+        "description": "One-call autonomous forge: brief -> planned sprites, backgrounds, splash, UI, audio, Play Store bundle, ZIP and SHA-256 manifest.",
+        "input_schema": {
+            "type": "object",
+            "required": ["brief"],
+            "properties": {
+                "brief": {"type": "string"},
+                "app_name": {"type": "string"},
+                "package_id": {"type": "string"},
+                "genre": {"type": "string"},
+                "output_root": {"type": "string"},
+                "backend": {"type": "string", "enum": ["auto", "comfyui", "api", "diffusers", "procedural"]},
+                "seed": {"type": "integer"},
+                "include_play_store": {"type": "boolean"},
+            },
+        },
+        "handler": forge_full_package_tool,
+    },
+    "tcs_probe": {
+        "description": "Probe Toxic Creationz Studio DAW IPC, REST and MCP transports and list expected tools.",
+        "input_schema": {"type": "object", "properties": {}},
+        "handler": tcs_probe_tool,
     },
 }
 

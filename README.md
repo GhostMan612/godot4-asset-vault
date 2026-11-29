@@ -2,6 +2,14 @@
 
 Shared, deterministic 2D/UI/shader/audio asset repository for **GhostMan612** Godot 4 games and companion apps.
 
+## Autonomous Asset Forge (MCP)
+
+This repo is also a standalone **asset forge daemon**. Attach it from any project over MCP and call `forge_full_package` with a brief — sprites, backgrounds, splash screens, UI, TCS-routed audio, and a Play Store-ready Android bundle are generated into vault-owned `generated_bundles/`, never into your working repo.
+
+- Setup + tool catalog: [docs/FORGE_MCP.md](docs/FORGE_MCP.md)
+- Drop-in client config: [mcp-config.example.json](mcp-config.example.json)
+- Verify: `python tools/audio_studio_mcp_server.py --self-test`
+
 ## Initial Drop: `tacplanshooter/`
 
 Built specifically for **TacPlanShooter** (Godot 4.0, `gl_compatibility` OpenGL ES 3.0, `msaa_2d=0`, portrait Android):

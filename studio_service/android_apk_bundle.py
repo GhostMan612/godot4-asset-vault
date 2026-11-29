@@ -431,13 +431,14 @@ def generate_android_apk_package(
     brief: str = "",
     output_dir: Path | None = None,
     cfg: FoundryConfig | None = None,
+    palette: dict | None = None,
 ) -> dict:
     c = cfg or FoundryConfig()
     slug = slugify(app_name)
     out_root = output_dir or BUNDLES_DIR
     out_root.mkdir(parents=True, exist_ok=True)
 
-    palette = expand_brief_via_local_llm(app_name, genre, brief, cfg=c)
+    palette = palette or expand_brief_via_local_llm(app_name, genre, brief, cfg=c)
     c_primary = hex_to_rgb(palette["primary"])
     c_secondary = hex_to_rgb(palette["secondary"])
     c_accent = hex_to_rgb(palette["accent"])
