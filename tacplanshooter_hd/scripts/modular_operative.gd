@@ -23,11 +23,11 @@ func configure(squad_id: int, role_id: StringName, armor_tier: StringName, weapo
 	var trim := Color(1.0, 1.0, 1.0, 1.0)
 	var armor := Color(0.6, 0.65, 0.7, 1.0)
 	var optic := Color(0.2, 0.4, 0.8, 1.0)
-	switch armor_tier:
+	match armor_tier:
 		&"light": armor = Color(0.7, 0.72, 0.75, 1.0)
 		&"heavy": armor = Color(0.5, 0.53, 0.58, 1.0)
 		&"ballistic": armor = Color(0.4, 0.45, 0.5, 1.0)
-	switch weapon_id:
+	match weapon_id:
 		&"smg": trim = Color(1.0, 0.85, 0.3, 1.0)
 		&"shotgun": trim = Color(1.0, 0.5, 0.2, 1.0)
 		&"breach": trim = Color(1.0, 0.2, 0.4, 1.0)
