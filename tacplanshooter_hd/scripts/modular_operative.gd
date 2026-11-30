@@ -6,7 +6,11 @@ class_name ModularOperative
 extends Node2D
 
 
-const PALETTE_SWAP_PATH := "res://tacplanshooter_hd/shaders/palette_swap.gdshader"
+# The palette shader lives in this pack; resolve it relative to this
+# script so the pack loads both at the vault project root and as a
+# submodule under addons/godot4-asset-vault/.
+func _palette_swap_path() -> String:
+	return get_script().resource_path.get_base_dir().get_base_dir().path_join("shaders/palette_swap.gdshader")
 
 const SQUADS: Array[Color] = [
 	Color(0xEF, 0x44, 0x44), Color(0x3B, 0x82, 0xF6),
@@ -45,8 +49,8 @@ func _apply_to_all(squad: Color, trim: Color, armor: Color, optic: Color) -> voi
 func _apply_shader(s, squad: Color, trim: Color, armor: Color, optic: Color) -> void:
 	if s.material == null or not (s.material is ShaderMaterial):
 		var mat := ShaderMaterial.new()
-		if ResourceLoader.exists(PALETTE_SWAP_PATH):
-			mat.shader = ResourceLoader.load(PALETTE_SWAP_PATH, "Shader")
+		if ResourceLoader.exists(_palette_swap_path()):
+			mat.shader = ResourceLoader.load(_palette_swap_path(), "Shader")
 		s.material = mat
 	var mat: ShaderMaterial = s.material as ShaderMaterial
 	if mat.shader != null:

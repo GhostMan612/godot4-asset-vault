@@ -1,6 +1,6 @@
 [gd_resource type="TileSet" load_steps=10 format=3]
 
-[ext_resource type="CanvasTexture" path="res://tacplanshooter_hd/materials/spacegrunts_25d_tileset_canvas.tres" id="1_canvas"]
+[ext_resource type="CanvasTexture" path="../materials/spacegrunts_25d_tileset_canvas.tres" id="1_canvas"]
 
 [sub_resource type="OccluderPolygon2D" id="OccluderPolygon2D_0"]
 polygon = PackedVector2Array(-128, -128, 128, -128, 128, 128, -128, 128)

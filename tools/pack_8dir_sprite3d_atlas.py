@@ -143,9 +143,9 @@ def build_normal_and_specular(rgba_img: Image.Image) -> tuple[Image.Image, Image
 def write_sprite3d_material(unit_name: str) -> None:
     content = f"""[gd_resource type="StandardMaterial3D" load_steps=4 format=3]
 
-[ext_resource type="Texture2D" path="res://tacplanshooter_hd/sprites/units_8dir/{unit_name}_8dir.png" id="1_diff"]
-[ext_resource type="Texture2D" path="res://tacplanshooter_hd/sprites/units_8dir/{unit_name}_8dir_n.png" id="2_norm"]
-[ext_resource type="Texture2D" path="res://tacplanshooter_hd/sprites/units_8dir/{unit_name}_8dir_s.png" id="3_spec"]
+[ext_resource type="Texture2D" path="../../sprites/units_8dir/{unit_name}_8dir.png" id="1_diff"]
+[ext_resource type="Texture2D" path="../../sprites/units_8dir/{unit_name}_8dir_n.png" id="2_norm"]
+[ext_resource type="Texture2D" path="../../sprites/units_8dir/{unit_name}_8dir_s.png" id="3_spec"]
 
 [resource]
 transparency = 2
