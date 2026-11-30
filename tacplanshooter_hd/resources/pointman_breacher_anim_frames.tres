@@ -1,6 +1,6 @@
 [gd_resource type="SpriteFrames" load_steps=18 format=3]
 
-[ext_resource type="CanvasTexture" path="res://tacplanshooter_hd/materials/operators_pointman_breacher_anim_canvas.tres" id="1_canvas"]
+[ext_resource type="CanvasTexture" path="../materials/operators_pointman_breacher_anim_canvas.tres" id="1_canvas"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_0_0"]
 atlas = ExtResource("1_canvas")
