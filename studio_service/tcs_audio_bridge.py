@@ -248,15 +248,20 @@ def _discover_mcp_tool(mcp_url: str, preferred_tool: str) -> str:
     return AUDIO_TOOL_CANDIDATES[0]
 
 
-def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float, output_path: Path, target_lufs: float) -> dict:
+def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float, output_path: Path, target_lufs: float, kind: str | None = None) -> dict:
     seed = _seed_from(prompt)
     if tool_name == "forge_game_sfx_batch":
+        # B6: ``category`` is the audio family ("sfx"/"ui") and is never a key
+        # of SFX_CATEGORIES, so keying by it always fell back to "ui_click"
+        # and TCS produced six copies of the same click. Key by the actual
+        # SFX kind ("tap"/"swipe"/...) when the caller supplies one.
+        sfx_kind = kind or category
         return {
-            "category": SFX_CATEGORIES.get(category, "ui_click"),
+            "category": SFX_CATEGORIES.get(sfx_kind, "ui_click"),
             "count": 1,
             "seed": seed,
             "output_path": str(output_path.parent),
-            "prefix": _slug(category),
+            "prefix": _slug(sfx_kind),
             "duration_sec": min(10.0, max(0.05, float(duration_s))),
             "peak_db": -1.0,
             "import_first_to_track": -1,
@@ -302,6 +307,7 @@ def try_tcs_mcp_audio(
     output_path: Path,
     target_lufs: float = -16.0,
     cfg: FoundryConfig | None = None,
+    kind: str | None = None,
 ) -> dict | None:
     c = cfg or FoundryConfig()
     mcp_url = os.environ.get("TCS_MCP_URL", f"{c.tcs_api_url.rstrip('/')}/mcp").strip()
@@ -314,7 +320,7 @@ def try_tcs_mcp_audio(
             rpc = _json_rpc_http(
                 mcp_url,
                 "tools/call",
-                {"name": tool_name, "arguments": _mcp_arguments(tool_name, prompt, category, duration_s, output_path, target_lufs)},
+                {"name": tool_name, "arguments": _mcp_arguments(tool_name, prompt, category, duration_s, output_path, target_lufs, kind=kind)},
                 req_id=2,
                 timeout=40,
             )
@@ -335,7 +341,7 @@ def try_tcs_mcp_audio(
                 mcp_cmd.split(),
                 cwd=c.tcs_repo_dir,
                 method="tools/call",
-                params={"name": tool_name, "arguments": _mcp_arguments(tool_name, prompt, category, duration_s, output_path, target_lufs)},
+                params={"name": tool_name, "arguments": _mcp_arguments(tool_name, prompt, category, duration_s, output_path, target_lufs, kind=kind)},
                 timeout=45,
             )
             if _unpack_mcp_result(rpc, output_path):
@@ -357,6 +363,7 @@ def try_tcs_ipc_audio(
     output_path: Path,
     target_lufs: float = -16.0,
     cfg: FoundryConfig | None = None,
+    kind: str | None = None,
 ) -> dict | None:
     """Generate audio through the DAW's native IPC (no FastMCP needed)."""
     seed = _seed_from(prompt)
@@ -367,7 +374,8 @@ def try_tcs_ipc_audio(
         result = _daw_rpc(
             method,
             {
-                "category": SFX_CATEGORIES.get(category, "ui_click"),
+                # B6: key by the SFX kind, not the "sfx" family literal.
+                "category": SFX_CATEGORIES.get(kind or category, "ui_click"),
                 "count": 1,
                 "seed": seed,
                 "output_dir": str(output_path.parent),
@@ -427,6 +435,7 @@ def try_tcs_rest_audio(
     output_path: Path,
     target_lufs: float = -16.0,
     cfg: FoundryConfig | None = None,
+    kind: str | None = None,
 ) -> dict | None:
     c = cfg or FoundryConfig()
     endpoint = os.environ.get("TCS_RENDER_ENDPOINT", "/api/v1/audio/generate")
@@ -438,6 +447,8 @@ def try_tcs_rest_audio(
         "format": "wav",
         "target_lufs": target_lufs,
     }
+    if kind is not None:
+        payload["kind"] = kind
     try:
         req = urllib.request.Request(
             url,
@@ -476,11 +487,19 @@ def request_tcs_audio(
     output_path: Path,
     target_lufs: float = -16.0,
     cfg: FoundryConfig | None = None,
+    kind: str | None = None,
 ) -> dict | None:
+    """Try the TCS transports in order, threading the SFX ``kind`` through.
+
+    ``category`` is the audio family ("sfx"/"ui"/"bgm") used for tool and
+    method selection; ``kind`` is the SFX kind ("tap"/"swipe"/...) that
+    selects the entry in SFX_CATEGORIES. Callers that have no kind pass
+    ``None`` and the old fallback (family literal -> "ui_click") applies.
+    """
     for attempt in (
-        lambda: try_tcs_ipc_audio(prompt, category, duration_s, output_path, target_lufs, cfg),
-        lambda: try_tcs_mcp_audio(prompt, category, duration_s, output_path, target_lufs, cfg),
-        lambda: try_tcs_rest_audio(prompt, category, duration_s, output_path, target_lufs, cfg),
+        lambda: try_tcs_ipc_audio(prompt, category, duration_s, output_path, target_lufs, cfg, kind=kind),
+        lambda: try_tcs_mcp_audio(prompt, category, duration_s, output_path, target_lufs, cfg, kind=kind),
+        lambda: try_tcs_rest_audio(prompt, category, duration_s, output_path, target_lufs, cfg, kind=kind),
     ):
         result = attempt()
         if result is not None:
@@ -554,6 +573,25 @@ def run_self_test() -> dict:
         for category, tool in MCP_TOOL_FOR_CATEGORY.items():
             args = _mcp_arguments(tool, "cinematic ambient loop", category, 8.0, Path(tmp) / "out.wav", -16.0)
             assert isinstance(args, dict) and args
+
+        # B6: each SFX kind must reach TCS as a distinct category, not the
+        # "ui_click" fallback the "sfx" family literal used to produce.
+        ui_kinds = ("tap", "swipe", "confirm", "back", "error", "unlock")
+        seen_categories = set()
+        for kind in ui_kinds:
+            args = _mcp_arguments(
+                "forge_game_sfx_batch", f"crisp mobile UI {kind} sound effect",
+                "sfx", 0.15, Path(tmp) / "out.wav", -16.0, kind=kind,
+            )
+            assert args["category"] == SFX_CATEGORIES[kind], (kind, args["category"])
+            assert args["prefix"] == kind, (kind, args["prefix"])
+            seen_categories.add(args["category"])
+        assert len(seen_categories) == len(ui_kinds)
+        # Unknown kinds keep the "ui_click" fallback.
+        args = _mcp_arguments(
+            "forge_game_sfx_batch", "mystery sound", "sfx", 0.15, Path(tmp) / "out.wav", -16.0, kind="mystery",
+        )
+        assert args["category"] == "ui_click"
     return {
         "status": "ok",
         "self_test": "passed",

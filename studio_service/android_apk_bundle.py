@@ -272,7 +272,7 @@ def synthesize_ui_sfx(kind: str, output_path: Path, sample_rate: int = 44100, cf
         "unlock": 0.42,
     }
     dur = durations.get(kind, 0.15)
-    tcs_hit = request_tcs_audio(f"crisp mobile UI {kind} sound effect", "sfx", dur, output_path, cfg=cfg)
+    tcs_hit = request_tcs_audio(f"crisp mobile UI {kind} sound effect", "sfx", dur, output_path, cfg=cfg, kind=kind)
     if tcs_hit is not None:
         tcs_hit["kind"] = kind
         return tcs_hit
