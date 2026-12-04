@@ -760,7 +760,7 @@ TOOLS: dict[str, dict] = {
         "handler": generate_sheet_image,
     },
     "generate_android_apk_package": {
-        "description": "Generate a Play-Store-ready Android asset bundle ZIP from an app brief.",
+        "description": "Generate a ZIP of Play Store listing assets (app icon, feature graphic, screenshots) from an app brief. NOT a submittable Play Store package: no AAB, no zipalign, no AndroidManifest, no signing.",
         "input_schema": {
             "type": "object",
             "properties": {

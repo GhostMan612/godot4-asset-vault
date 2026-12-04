@@ -193,7 +193,12 @@ def run_self_test() -> dict:
             brief="Self-test Android Play Store bundle",
             output_dir=Path(tmp),
         )
-        assert res["play_store_compliant"] is True
+        # B3: listing assets only — no AAB / zipalign / manifest / signing,
+        # so the bundle is NOT Play Store compliant (P44 owns the real export).
+        assert res["play_store_compliant"] is False
+        assert res["play_store_compliance"]["reasons"], "expected non-empty noncompliance reasons"
+        for needle in ("AAB", "zipalign", "AndroidManifest", "signing"):
+            assert any(needle in r for r in res["play_store_compliance"]["reasons"]), f"reason missing: {needle}"
         assert res["file_count"] >= 35
         return {"status": "ok", "self_test": "passed", "bundle_files": res["file_count"], "size_mb": res["size_mb"]}
 
