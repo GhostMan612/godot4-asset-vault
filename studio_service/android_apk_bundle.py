@@ -25,6 +25,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from studio_service.foundry_config import FoundryConfig
+from studio_service.path_sandbox import (
+    clamp_bgm_duration,
+    clamp_dimension,
+    sandboxed_path,
+)
 from studio_service.tcs_audio_bridge import request_tcs_audio
 
 BUNDLES_DIR = ROOT / "generated_bundles"
@@ -315,6 +320,9 @@ def synthesize_bgm_loop(
     sample_rate: int = 44100,
     cfg: FoundryConfig | None = None,
 ) -> dict:
+    # Clamp before TCS or the NumPy renderer sees it: duration_s=1e9 would
+    # allocate a ~350 GB linspace (M36).
+    duration_s = clamp_bgm_duration(duration_s, 8.0)
     tcs_hit = request_tcs_audio(
         f"seamless looping {track_type.replace('_', ' ')} game soundtrack",
         "bgm",
@@ -366,6 +374,11 @@ def generate_background_asset(
     cfg: FoundryConfig | None = None,
 ) -> dict:
     c = cfg or FoundryConfig()
+    # Clamp before either backend: the ComfyUI/Diffusers branch already
+    # capped its own call at 1344, but the procedural render_gradient_backdrop
+    # and the post-backend resize both got the raw values (M36).
+    width = clamp_dimension(width, 1080)
+    height = clamp_dimension(height, 1920)
     pal = palette or expand_brief_via_local_llm(app_name, theme_prompt, theme_prompt, cfg=c)
     backend = c.image_backend.strip().lower()
     if backend in ("comfyui", "diffusers"):
@@ -437,7 +450,8 @@ def generate_android_apk_package(
 ) -> dict:
     c = cfg or FoundryConfig()
     slug = slugify(app_name)
-    out_root = output_dir or BUNDLES_DIR
+    # A caller-supplied output_dir must stay inside the vault (M45).
+    out_root = sandboxed_path(output_dir, ROOT) if output_dir is not None else BUNDLES_DIR
     out_root.mkdir(parents=True, exist_ok=True)
 
     palette = palette or expand_brief_via_local_llm(app_name, genre, brief, cfg=c)

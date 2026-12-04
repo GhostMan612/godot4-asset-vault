@@ -240,7 +240,7 @@ def forge_full_package(
 def run_self_test() -> dict:
     import tempfile
 
-    with tempfile.TemporaryDirectory(prefix="forge_pipeline_selftest_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="forge_pipeline_selftest_", dir=ROOT) as tmp:
         cfg = FoundryConfig()
         status = forge_status(cfg)
         assert status["status"] == "ok" and status["image_backends"]["procedural"]

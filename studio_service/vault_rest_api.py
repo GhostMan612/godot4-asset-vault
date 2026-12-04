@@ -185,7 +185,7 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
 
 
 def run_self_test() -> dict:
-    with tempfile.TemporaryDirectory(prefix="vault_rest_selftest_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="vault_rest_selftest_", dir=ROOT) as tmp:
         res = generate_android_apk_package(
             app_name="SelfTestApp",
             package_id="com.sovereign.selftest",
