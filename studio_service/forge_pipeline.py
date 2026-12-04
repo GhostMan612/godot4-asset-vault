@@ -264,7 +264,24 @@ def run_self_test() -> dict:
             cfg=cfg,
         )
         assert res["status"] == "ok"
-        assert res["play_store"]["play_store_compliant"] is True
+        # B3: the bundle maker produces listing assets only — no AAB, no
+        # zipalign, no manifest, no signing — so the flag must be False
+        # with a reasons list naming each missing item (P44 owns the real
+        # Android export). Assert the checklist shape, not a True flag.
+        compliance = res["play_store"]["play_store_compliance"]
+        assert res["play_store"]["play_store_compliant"] is False
+        assert compliance["play_store_compliant"] is False
+        assert compliance["reasons"], "expected non-empty noncompliance reasons"
+        for needle in ("AAB", "zipalign", "AndroidManifest", "signing"):
+            assert any(needle in r for r in compliance["reasons"]), f"reason missing: {needle}"
+        assert {c["item"] for c in compliance["checks"]} == {
+            "aab_present",
+            "zipalign_16kb_verified",
+            "android_manifest_present",
+            "signing_configured",
+            "store_listing_assets_valid",
+            "tablet_screenshots_current_guidance",
+        }
         assert res["artifact_count"] >= 30
         assert Path(res["zip_path"]).is_file()
     return {

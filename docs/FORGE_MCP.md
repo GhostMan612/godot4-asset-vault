@@ -72,7 +72,7 @@ The REST forge API is also available on `127.0.0.1:8787`
 | `forge_splash_screens` | Splash screens, Android 12 mask, launcher icon, social preview |
 | `forge_ui_kit` | 4-state buttons, panels, icons |
 | `forge_audio_pack` | SFX/BGM via TCS with `-16 LUFS` NumPy fallback |
-| `forge_full_package` | **One call:** plan + all of the above + Play Store ZIP + SHA-256 manifest |
+| `forge_full_package` | **One call:** plan + all of the above + Play Store listing-assets ZIP + SHA-256 manifest |
 | `tcs_probe` | Probe DAW IPC, REST and MCP; list expected TCS tool names |
 
 ### Studio — individual primitives
@@ -101,7 +101,7 @@ Result highlights:
 ```json
 {
   "status": "ok",
-  "play_store": { "play_store_compliant": true, "file_count": 48 },
+  "play_store": { "play_store_compliant": false, "file_count": 48 },
   "sprite_count": 3,
   "audio_engines": ["numpy_lufs_synth"],
   "artifact_count": 90,
@@ -109,6 +109,19 @@ Result highlights:
   "zip_sha256": "..."
 }
 ```
+
+> **What the Play Store bundle is (and is not).** The `android/` ZIP holds
+> store-listing assets only — the 512 px app icon, the 1024×500 feature
+> graphic, and phone/tablet screenshots at the sizes enforced by
+> `validate_play_store_specs` — plus a `bundle_manifest.json`. It is **not**
+> a submittable Play Store package: it contains no AAB, no zipalign
+> verification, no `AndroidManifest.xml`, and no release signing, so
+> `play_store_compliant` is `false` and `play_store_compliance.reasons`
+> names each missing item. A real Android export (AAB, zipalign `-P 16`,
+> manifest, signing) is future work. Note the tablet screenshots are
+> enforced at 1200×1920 / 1600×2560 (5:8), which does not match current
+> Play guidance (16:9/9:16, 1080–7680 px) — that mismatch is listed as a
+> noncompliance reason and the enforced sizes are unchanged here.
 
 Output layout (`generated_bundles/<slug>_forge_pack/`):
 
@@ -119,7 +132,7 @@ backgrounds/               # phone/tablet/feature images + manifest
 splash/                    # splash screens, mask, icon, social preview
 ui/                        # buttons, panels, icons + manifest
 audio/                     # sfx/, bgm/, pack_manifest.json
-android/                   # Play Store bundle ZIP
+android/                   # Play Store listing-assets ZIP (not submittable — no AAB/signing)
 ```
 
 Pass `output_root` to redirect to an absolute staging directory if you want the

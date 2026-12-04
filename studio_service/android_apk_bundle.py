@@ -439,6 +439,105 @@ def validate_play_store_specs(stage_dir: Path) -> list[dict]:
     return checks
 
 
+def check_play_store_compliance(stage_dir: Path, listing_checks: list[dict]) -> dict:
+    """Compute Play Store submittability from a real checklist.
+
+    The bundle maker only produces store-listing assets (icon, feature
+    graphic, screenshots) zipped together. It does NOT produce an Android
+    App Bundle, does NOT run zipalign, does NOT emit an AndroidManifest,
+    and does NOT configure release signing — so until P44 adds a real
+    Android export, ``play_store_compliant`` is False. Every item below is
+    checked against the staged bundle contents (or the enforced spec
+    table), not assumed.
+
+    Tablet screenshots: current Play guidance is 16:9/9:16 at 1080–7680 px.
+    The enforced sizes (1200x1920, 1600x2560 = 5:8) predate that guidance
+    and are kept as-is here — P44 owns changing the enforcement — but the
+    mismatch is listed as a reason the bundle is not compliant.
+    """
+    checks: list[dict] = []
+
+    aab_files = sorted(p.relative_to(stage_dir).as_posix() for p in stage_dir.rglob("*.aab"))
+    checks.append({
+        "item": "aab_present",
+        "passed": bool(aab_files),
+        "detail": f"AAB files in bundle: {aab_files}" if aab_files else "No AAB (.aab) file in this bundle (listing assets only).",
+    })
+
+    zipalign_markers = sorted(
+        p.relative_to(stage_dir).as_posix()
+        for p in stage_dir.rglob("*")
+        if p.is_file() and "zipalign" in p.name.lower()
+    )
+    checks.append({
+        "item": "zipalign_16kb_verified",
+        "passed": bool(zipalign_markers),
+        "detail": f"zipalign verification report(s): {zipalign_markers}" if zipalign_markers else "No zipalign step ran and no zipalign -P 16 verification exists for this bundle.",
+    })
+
+    manifests = sorted(p.relative_to(stage_dir).as_posix() for p in stage_dir.rglob("AndroidManifest.xml"))
+    checks.append({
+        "item": "android_manifest_present",
+        "passed": bool(manifests),
+        "detail": f"AndroidManifest.xml: {manifests}" if manifests else "No AndroidManifest.xml in this bundle.",
+    })
+
+    signing_markers = sorted(
+        p.relative_to(stage_dir).as_posix()
+        for p in stage_dir.rglob("*")
+        if p.is_file() and (
+            p.name.lower() in ("signing.properties", "release-signing-config.json")
+            or p.suffix.lower() in (".keystore", ".jks")
+        )
+    )
+    checks.append({
+        "item": "signing_configured",
+        "passed": bool(signing_markers),
+        "detail": f"Signing config: {signing_markers}" if signing_markers else "No release signing configured (no keystore / signing config in this bundle).",
+    })
+
+    listing_ok = bool(listing_checks) and all(c.get("compliant") for c in listing_checks)
+    checks.append({
+        "item": "store_listing_assets_valid",
+        "passed": listing_ok,
+        "detail": f"{len(listing_checks)} listing asset(s) present at the enforced size/mode." if listing_ok else "Listing-asset file/size/mode checks did not all pass.",
+    })
+
+    # Tablet screenshots vs current Play guidance: 16:9/9:16, 1080–7680 px.
+    # Computed from the enforced spec table, not hardcoded.
+    tablet_specs = {
+        rel: (w, h)
+        for rel, (w, h, _mode) in PLAY_STORE_SPECS.items()
+        if "tablet" in rel
+    }
+    tablet_bad = []
+    for rel, (w, h) in sorted(tablet_specs.items()):
+        aspect = w / h
+        is_16_9 = abs(aspect - 16 / 9) < 0.01
+        is_9_16 = abs(aspect - 9 / 16) < 0.01
+        in_range = 1080 <= min(w, h) <= 7680 and 1080 <= max(w, h) <= 7680
+        if not ((is_16_9 or is_9_16) and in_range):
+            tablet_bad.append(f"{rel} is {w}x{h} (aspect {aspect:.3f}, not 16:9 or 9:16)")
+    checks.append({
+        "item": "tablet_screenshots_current_guidance",
+        "passed": not tablet_bad,
+        "detail": (
+            "Tablet screenshots meet current Play guidance (16:9/9:16, 1080–7680 px)."
+            if not tablet_bad
+            else "Tablet screenshots do not meet current Play guidance (16:9/9:16, 1080–7680 px): "
+            + "; ".join(tablet_bad)
+            + ". Enforced sizes are unchanged here; P44 owns changing them."
+        ),
+    })
+
+    reasons = [c["detail"] for c in checks if not c["passed"]]
+    return {
+        "play_store_compliant": not reasons,
+        "checks": checks,
+        "reasons": reasons,
+    }
+
+
 def generate_android_apk_package(
     app_name: str,
     package_id: str,
@@ -535,6 +634,7 @@ def generate_android_apk_package(
         ]
 
         play_store_checks = validate_play_store_specs(stage)
+        play_store_compliance = check_play_store_compliance(stage, play_store_checks)
         manifest = {
             "app_name": app_name,
             "package_id": package_id,
@@ -544,6 +644,7 @@ def generate_android_apk_package(
             "audio_engines": sorted({r["engine"] for r in sfx_records + bgm_records}),
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "play_store_validation": play_store_checks,
+            "play_store_compliance": play_store_compliance,
             "audio_sfx_count": len(sfx_records),
             "audio_bgm_count": len(bgm_records),
         }
@@ -566,7 +667,8 @@ def generate_android_apk_package(
         "file_count": file_count,
         "size_mb": round(zip_path.stat().st_size / (1024 * 1024), 2),
         "sha256": sha256,
-        "play_store_compliant": True,
+        "play_store_compliant": play_store_compliance["play_store_compliant"],
+        "play_store_compliance": play_store_compliance,
         "emblem_source": emblem_source,
         "audio_engines": manifest["audio_engines"],
         "palette": palette,

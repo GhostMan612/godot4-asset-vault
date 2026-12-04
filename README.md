@@ -4,7 +4,7 @@ Shared, deterministic 2D/UI/shader/audio asset repository for **GhostMan612** Go
 
 ## Autonomous Asset Forge (MCP)
 
-This repo is also a standalone **asset forge daemon**. Attach it from any project over MCP and call `forge_full_package` with a brief — sprites, backgrounds, splash screens, UI, TCS-routed audio, and a Play Store-ready Android bundle are generated into vault-owned `generated_bundles/`, never into your working repo.
+This repo is also a standalone **asset forge daemon**. Attach it from any project over MCP and call `forge_full_package` with a brief — sprites, backgrounds, splash screens, UI, TCS-routed audio, and a ZIP of Play Store listing assets (app icon, feature graphic, screenshots) are generated into vault-owned `generated_bundles/`, never into your working repo. The Android bundle is **not** a submittable Play Store package: it contains listing assets only — no AAB, no zipalign, no AndroidManifest, no signing (a real Android export is future work).
 
 - Setup + tool catalog: [docs/FORGE_MCP.md](docs/FORGE_MCP.md)
 - Drop-in client config: [mcp-config.example.json](mcp-config.example.json)
