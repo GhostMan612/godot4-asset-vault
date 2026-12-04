@@ -620,11 +620,24 @@ def forge_sprite_package(
         "files": [
             {"path": fp.relative_to(out_dir).as_posix(), "sha256": sha256_of(fp)}
             for fp in sorted(out_dir.rglob("*"))
-            if fp.is_file()
+            if fp.is_file() and fp.name != "pack_manifest.json"
         ],
     }
-    (out_dir / "pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # Manifest self-hash rule (M19): a manifest cannot record a hash of
+    # itself — writing the entry changes the file being hashed, so the
+    # recorded sha256 could never match the file on disk. The manifest's
+    # own entry is therefore listed with "self": true and no sha256;
+    # verifiers must skip hash-checking that entry. Every other entry
+    # carries a sha256 that verifies against the file on disk. The same
+    # rule applies to forge_manifest.json in forge_pipeline. The file is
+    # excluded from the scan above (rather than filtered after the fact)
+    # because a stale pack_manifest.json may already exist in the output
+    # directory when several sprite packages share it.
+    manifest["files"].append({"path": "pack_manifest.json", "self": True})
+    # file_count is set BEFORE writing: the original code assigned it after
+    # write_text, so the file on disk never contained the key at all.
     manifest["file_count"] = len(manifest["files"])
+    (out_dir / "pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 

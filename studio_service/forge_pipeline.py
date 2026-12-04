@@ -118,16 +118,30 @@ def forge_audio_pack(
     return manifest
 
 
-def _collect_artifacts(stage: Path) -> list[dict]:
-    return [
-        {
-            "path": fp.relative_to(stage).as_posix(),
-            "bytes": fp.stat().st_size,
-            "sha256": sha256_of(fp),
-        }
-        for fp in sorted(stage.rglob("*"))
-        if fp.is_file()
-    ]
+def _collect_artifacts(stage: Path, self_name: str = "forge_manifest.json") -> list[dict]:
+    # Manifest self-hash rule (M19): a manifest cannot record a hash of
+    # itself — writing the entry changes the file being hashed, so the
+    # recorded sha256 (and bytes) could never match the file on disk. The
+    # manifest's own entry is therefore listed with "self": true and no
+    # sha256/bytes; verifiers must skip hash-checking that entry. Every
+    # other entry carries a sha256 that verifies against the file on disk.
+    # The same rule applies to the sprite pack_manifest.json in image_forge.
+    artifacts: list[dict] = []
+    for fp in sorted(stage.rglob("*")):
+        if not fp.is_file():
+            continue
+        rel = fp.relative_to(stage).as_posix()
+        if rel == self_name:
+            artifacts.append({"path": rel, "self": True})
+        else:
+            artifacts.append(
+                {
+                    "path": rel,
+                    "bytes": fp.stat().st_size,
+                    "sha256": sha256_of(fp),
+                }
+            )
+    return artifacts
 
 
 def forge_full_package(
