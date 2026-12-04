@@ -527,7 +527,9 @@ def forge_sprite_package(
 ) -> dict:
     """Brief -> chroma-key sheet -> normalized atlas + normal/spec + SpriteFrames."""
     c = cfg or FoundryConfig()
-    final_seed = int(seed) if seed is not None else abs(hash(f"{name}:{brief}")) % 100_000
+    final_seed = int(seed) if seed is not None else int.from_bytes(
+        hashlib.sha256(f"{name}:{brief}".encode("utf-8")).digest()[:4], "big"
+    ) % 100_000
     slug = slugify(name)
     out_dir = resolve_output(output_root, f"{slug}_sprites")
     raw_dir = out_dir / "raw"
