@@ -510,8 +510,11 @@ def _sprite_frames_resource(res_rel: str, name: str, cols: int, rows: int, cell:
             lines.append('"duration": 1.0,')
             lines.append(f'"texture": SubResource("AtlasTexture_{col}_{row}")')
             lines.append("},")
-    if lines[-1] == ",":
-        lines[-1] = ""
+    # Strip the trailing comma from the last frame dict: the previous
+    # guard compared lines[-1] to "," but the line is "}," (M20), so it
+    # never fired and every emitted resource ended with "}," before "],".
+    if lines[-1] == "},":
+        lines[-1] = "}"
     lines.extend(
         [
             "],",
