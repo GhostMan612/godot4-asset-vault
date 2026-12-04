@@ -16,6 +16,7 @@ import importlib.util
 import json
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -358,9 +359,41 @@ def tts_synthesize(arguments: dict) -> dict:
             "text": text,
             "voice": voice,
         }
-    rendered = command_template.format(voice=voice, out=str(out_path), text=text)
+    # Never build a shell string from MCP arguments: split the operator-owned
+    # template into an argv list and substitute placeholders per-token, so
+    # voice/out_path/text are data, never shell syntax. If the template has
+    # no {text} placeholder (the default piper template), the text is fed on
+    # stdin instead. Stdin is always set explicitly — never inherited from
+    # the MCP server, whose stdin is the JSON-RPC protocol stream.
+    try:
+        argv_template = shlex.split(command_template)
+    except ValueError as exc:
+        return {"status": "error", "stderr": f"invalid TTS_COMMAND: {exc}"[:500]}
+    text_in_argv = "{text}" in command_template
+    argv = [
+        token.replace("{voice}", voice)
+        .replace("{out}", str(out_path))
+        .replace("{text}", text)
+        for token in argv_template
+    ]
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(rendered, shell=True, capture_output=True, text=True)
+    try:
+        if text_in_argv:
+            result = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                stdin=subprocess.DEVNULL,
+            )
+        else:
+            result = subprocess.run(
+                argv, capture_output=True, text=True, timeout=120, input=text
+            )
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "stderr": "TTS command timed out after 120s"}
+    except OSError as exc:
+        return {"status": "error", "stderr": f"failed to run TTS command: {exc}"[:500]}
     if result.returncode != 0:
         return {"status": "error", "stderr": result.stderr[-500:]}
     return {"status": "ok", "out_path": _display_path(out_path)}
