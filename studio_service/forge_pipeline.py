@@ -157,7 +157,12 @@ def forge_full_package(
         forge_sprite_package(
             brief=f"{brief} | {item.get('prompt', item['name'])}",
             name=item["name"],
-            output_root=out_dir / "sprites",
+            # B4: one output dir per sprite. Sharing out_dir / "sprites"
+            # made every sprite write the same pack_manifest.json and the
+            # same raw/sprites/resources files, so only the last survived.
+            # Plan names are already slugified by plan_assets, so this
+            # matches the slug forge_sprite_package derives from `name`.
+            output_root=out_dir / "sprites" / slugify(item["name"]),
             backend=backend,
             seed=final_seed + i,
             palette=palette,
