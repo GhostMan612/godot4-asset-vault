@@ -1,112 +1,472 @@
 #!/usr/bin/env python3
-# ============================================================
-# As Above, So Below. As Within, So Without.
-# The Future Dictates the Past and the Past is Always Present.
-# ============================================================
+"""Real asset verifier for godot4-asset-vault.
+
+Replaces the old verifier (audit finding M6), which reported PASS while
+verifying ~25 of 600+ asset files: its REFERENCE_FILES pointed at a
+``scripts/`` directory that does not exist, its ``--game`` branch silently
+``continue``d past missing files, its search roots (``assets/`` + ``themes/``)
+missed every pack directory, and it never checked manifests, hashes,
+dimensions, WAVs, or ``.tres``/``.tscn`` paths.
+
+What this verifier actually checks (all paths repo-relative unless noted):
+
+- PNGs: every ``*.png`` in the tree parses as a PNG with nonzero IHDR
+  dimensions. (No RGBA requirement: textures and normal maps are
+  legitimately RGB; only ``ASSET_MANIFEST.json``'s ``rgba`` flag is checked,
+  against the PNG colour type.)
+- WAVs: every ``*.wav`` parses as a WAV. Vault-owned audio (everything
+  outside ``vendor/``) must additionally be mono 16-bit 44.1 kHz PCM, the
+  format the packed cue sheet declares. Vendored third-party audio under
+  ``vendor/`` is only required to parse: it ships as-is (e.g. the
+  cc0_topdown superpowers packs are stereo) and the vault does not
+  re-encode it, so enforcing the vault's mono rule there would be a false
+  failure, not a real finding.
+- ``.tres`` / ``.tscn`` ``ext_resource`` paths: every ``path="..."`` must
+  resolve to a real file. ``res://`` paths resolve against the repo root
+  (the vault is one Godot project; vendored sub-projects' ``res://`` paths
+  only make sense inside their own project, so from the vault's point of
+  view they dangle until rewritten -- see the dungeon finding below).
+  Relative paths (``../materials/...``) resolve against the containing
+  file's directory. BOTH conventions are valid in Godot 4 (audit m32):
+  relative paths are accepted, never flagged as broken.
+- Manifests: every ``*manifest*.json`` in the tree, plus
+  ``themes/registry.json``. Every path-like string value must resolve to a
+  real file or directory (``res://`` against the repo root, otherwise
+  repo-root-relative first, then relative to the manifest's directory;
+  bare filenames in ``vendor/pbr_manifest.json`` resolve against the
+  sibling ``target`` directory). ``ASSET_MANIFEST.json`` gets a dedicated
+  check: each entry's file must exist with matching byte size and full
+  SHA-256, and for PNG entries matching IHDR dimensions and ``rgba`` flag
+  (``rgba`` true means PNG colour type 6). A manifest entry that points at
+  the manifest file itself is a self-entry: its hash is skipped, never
+  recorded stale (M19).
+- Provenance: ``PROVENANCE.md`` or ``THIRD_PARTY_LICENSES.md`` must exist.
+
+Missing files FAIL. Nothing is silently skipped: a check that cannot run
+(a missing manifest, an unreadable file) is reported as a finding, not
+``continue``d past.
+
+Exit code is 0 only when there are zero findings; otherwise non-zero, with
+a per-finding report (``KIND path[:line]: reason``) and a summary count.
+
+KNOWN FAILURE ON MAIN (by design, until Wave 3 lands): this verifier FAILS
+on main ``2175ec3`` with 87 findings -- 69 dangling ``res://game/art/...``
+references in the vendored dungeon ``.tres`` files under
+``vendor/cc0_topdown/dungeon/`` (P13 owns the fix) and 18 dangling
+``res://assets/textures/...`` / ``res://assets/sprites/...`` texture paths
+in ``themes/registry.json`` (P14 owns the fix). The failure is the proof
+the verifier works; do not "fix" it by weakening a check.
+
+.import POLICY (audit finding m1 -- documented here, not changed here)
+-----------------------------------------------------------------------
+``.import`` sidecar files exist only for ``themes/``: 25 of the 414 PNGs
+(5 per theme x 5 themes) have a tracked ``<name>.png.import``. They were
+fabricated by ``tools/build_theme_packs.py`` (lines ~76-78): the ``uid`` is
+a SHA-1 of ``theme_id + filename`` truncated to 12 hex chars (not a uid
+Godot issued), ``path`` points at ``res://.godot/imported/<name>.ctex``
+(a directory that does not exist in this repo), and ``[deps]`` is empty.
+Meanwhile ``.gitignore`` contains ``*.import``, which contradicts the 25
+tracked files: the ignore rule means no future ``.import`` will ever be
+tracked, while the existing 25 stay tracked only because they were
+force-added before (or despite) the rule.
+
+RECOMMENDATION: keep the 25 tracked files for now; do NOT delete them in
+this PR and do NOT change ``.gitignore`` here. Reasoning: the files are
+harmless as checked-in data (Godot regenerates real ``.import`` files on
+import and overwrites these), deleting them is a repo-state change that
+belongs with the P13/P14 cleanup decision, and the contradiction itself
+(ignored-but-tracked) is stable -- git keeps tracking files that were
+added before the ignore rule. The right follow-up, in a later cleanup PR,
+is to pick one of: (a) delete the 25 fabricated sidecars and let Godot
+regenerate real ones on import, or (b) keep sidecars deliberately and
+remove ``*.import`` from ``.gitignore`` so the policy is explicit. Until
+that PR lands, this verifier deliberately does NOT check ``.import``
+files at all -- it neither requires them nor flags their absence -- and
+only prints an INFO line with the tracked count so the state stays
+visible.
+"""
+
 import argparse
-import re
+import hashlib
+import json
 import struct
 import subprocess
 import sys
-import zlib
+import wave
 from pathlib import Path
 
-ASSET_SUFFIXES = {".png", ".svg", ".wav"}
-REFERENCE_FILES = [
-    "scripts/tileset_theme_registry.gd", "scripts/ui/icon_registry.gd",
-    "scripts/audio/tactical_audio.gd", "scripts/view3d/world_view_3d.gd",
-]
+# Packs the vault owns. Vendor audio is third-party as-shipped (see
+# module docstring): it is checked for parseability only, not for the
+# vault's mono 16-bit 44.1 kHz rule.
+PACK_ROOTS = (
+    "tacplanshooter",
+    "tacplanshooter_hd",
+    "sovereign_nodes_hd",
+    "pathfinder_god_hd",
+    "themes",
+    "vendor",
+)
+VENDOR_ROOT = "vendor"
+
+ASSET_SUFFIXES = {
+    ".png", ".jpg", ".jpeg", ".gif", ".wav", ".mp3", ".ogg",
+    ".tres", ".tscn", ".gd", ".svg", ".json", ".md", ".txt",
+}
 
 
-def tracked(root: Path, rel: Path) -> bool:
-    repo = root
-    parts = rel.parts
-    if len(parts) > 2 and parts[0] == "addons" and parts[1] == "godot4-asset-vault":
-        repo = root / "addons" / "godot4-asset-vault"
-        rel = Path(*parts[2:])
-    result = subprocess.run(["git", "-C", str(repo), "ls-files", "--error-unmatch", rel.as_posix()], capture_output=True)
-    return result.returncode == 0
+class Verifier:
+    def __init__(self, root: Path):
+        self.root = root
+        self.findings = []  # (kind, relpath, line, message)
+        self.counts = {}
 
+    def fail(self, kind, path, line, message):
+        rel = path.relative_to(self.root) if isinstance(path, Path) else path
+        self.findings.append((kind, str(rel), line, message))
+        self.counts[kind] = self.counts.get(kind, 0) + 1
 
-def png_alpha(path: Path) -> tuple:
-    data = path.read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        return (False, 255)
-    pos, ihdr, idat = 8, None, bytearray()
-    while pos + 8 <= len(data):
-        size = struct.unpack(">I", data[pos:pos + 4])[0]
-        kind = data[pos + 4:pos + 8]
-        chunk = data[pos + 8:pos + 8 + size]
-        if kind == b"IHDR":
-            ihdr = struct.unpack(">IIBBBBB", chunk)
-        elif kind == b"IDAT":
-            idat.extend(chunk)
-        pos += 12 + size
-    if ihdr is None:
-        return (False, 255)
-    width, height, depth, color, _, _, interlace = ihdr
-    if depth != 8 or color != 6 or interlace != 0:
-        return (False, 255)
-    raw = zlib.decompress(bytes(idat))
-    return (True, raw[4])
+    # -- low-level readers ------------------------------------------------
+
+    @staticmethod
+    def png_info(path: Path):
+        """Return (width, height, bit_depth, color_type) or raise ValueError."""
+        data = path.read_bytes()
+        if len(data) < 29 or data[:8] != b"\x89PNG\r\n\x1a\n":
+            raise ValueError("not a PNG (bad signature or truncated)")
+        if data[12:16] != b"IHDR":
+            raise ValueError("not a PNG (first chunk is not IHDR)")
+        width, height, depth, color, _comp, _filt, _inter = struct.unpack(
+            ">IIBBBBB", data[16:29]
+        )
+        if width == 0 or height == 0:
+            raise ValueError("zero dimension in IHDR")
+        return width, height, depth, color
+
+    @staticmethod
+    def wav_info(path: Path):
+        """Return (channels, sampwidth, framerate) or raise on bad WAV."""
+        with wave.open(str(path), "rb") as w:
+            return w.getnchannels(), w.getsampwidth(), w.getframerate()
+
+    # -- path resolution ---------------------------------------------------
+
+    def resolve_res(self, value: str):
+        """res://... resolves against the repo root (the vault project)."""
+        return self.root / value[len("res://"):]
+
+    def resolve_manifest_ref(self, manifest: Path, value: str):
+        """Resolve a path-like string from a manifest.
+
+        Returns the resolved Path, or None if it cannot be resolved to an
+        existing file/directory. Tries, in order: res:// against the repo
+        root; repo-root-relative; manifest-directory-relative.
+        """
+        value = value.replace("\\", "/")
+        if value.startswith("res://"):
+            cand = self.resolve_res(value)
+            return cand if cand.exists() else None
+        if value.startswith("/") or "://" in value:
+            return None
+        cand = self.root / value
+        if cand.exists():
+            return cand
+        cand = manifest.parent / value
+        if cand.exists():
+            return cand
+        return None
+
+    # -- checks ------------------------------------------------------------
+
+    def check_pngs(self):
+        for path in sorted(self.root.rglob("*.png")):
+            if ".git" in path.parts:
+                continue
+            try:
+                self.png_info(path)
+            except (ValueError, OSError, struct.error) as exc:
+                self.fail("BAD_PNG", path, None, str(exc))
+
+    def check_wavs(self):
+        for path in sorted(self.root.rglob("*.wav")):
+            if ".git" in path.parts:
+                continue
+            try:
+                channels, sampwidth, framerate = self.wav_info(path)
+            except (wave.Error, EOFError, OSError) as exc:
+                self.fail("BAD_WAV", path, None, f"unreadable WAV: {exc}")
+                continue
+            rel = path.relative_to(self.root)
+            if rel.parts[0] == VENDOR_ROOT:
+                continue  # vendored audio: parseable is enough (see docstring)
+            if (channels, sampwidth, framerate) != (1, 2, 44100):
+                self.fail(
+                    "WAV_FORMAT",
+                    path,
+                    None,
+                    f"expected mono 16-bit 44.1 kHz, got "
+                    f"{channels} channel(s), {sampwidth * 8}-bit, {framerate} Hz",
+                )
+
+    def check_resources(self):
+        import re
+
+        ext_re = re.compile(r'\[ext_resource[^\]]*path="([^"]+)"')
+        for suffix in ("*.tres", "*.tscn"):
+            for path in sorted(self.root.rglob(suffix)):
+                if ".git" in path.parts:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8", errors="strict")
+                except (OSError, UnicodeDecodeError) as exc:
+                    self.fail("UNREADABLE", path, None, str(exc))
+                    continue
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    match = ext_re.search(line)
+                    if not match:
+                        continue
+                    ref = match.group(1)
+                    if ref.startswith("uid://"):
+                        continue  # uid-only ref: no path to resolve
+                    if ref.startswith("res://"):
+                        target = self.resolve_res(ref)
+                    else:
+                        # Relative path: resolve against the containing
+                        # file's directory. Both conventions are valid
+                        # in Godot 4 (m32) -- never flag relative as broken.
+                        target = (path.parent / ref).resolve()
+                        # Keep the target inside the repo for the report.
+                        try:
+                            target.relative_to(self.root)
+                        except ValueError:
+                            pass
+                    if not target.exists():
+                        self.fail(
+                            "DANGLING_REF",
+                            path,
+                            lineno,
+                            f"ext_resource path {ref!r} does not exist",
+                        )
+
+    def check_asset_manifest(self):
+        manifest = self.root / "ASSET_MANIFEST.json"
+        if not manifest.exists():
+            self.fail("MISSING_MANIFEST", manifest, None,
+                      "ASSET_MANIFEST.json not found")
+            return
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            self.fail("BAD_MANIFEST", manifest, None, f"unparseable: {exc}")
+            return
+        entries = data.get("assets") if isinstance(data, dict) else data
+        if not isinstance(entries, list):
+            self.fail("BAD_MANIFEST", manifest, None,
+                      "no top-level 'assets' list")
+            return
+        for entry in entries:
+            if not isinstance(entry, dict) or "path" not in entry:
+                self.fail("BAD_MANIFEST", manifest, None,
+                          f"entry without 'path': {entry!r}"[:160])
+                continue
+            rel = entry["path"]
+            target = self.root / rel
+            if rel == "ASSET_MANIFEST.json" or target.resolve() == manifest.resolve():
+                # Self-entry (M19): the manifest cannot hash itself stably.
+                continue
+            if not target.is_file():
+                self.fail("MANIFEST_MISSING", manifest, None,
+                          f"entry {rel!r} does not exist")
+                continue
+            try:
+                blob = target.read_bytes()
+            except OSError as exc:
+                self.fail("MANIFEST_UNREADABLE", manifest, None,
+                          f"entry {rel!r}: {exc}")
+                continue
+            if isinstance(entry.get("bytes"), int) and len(blob) != entry["bytes"]:
+                self.fail("MANIFEST_BYTES", manifest, None,
+                          f"entry {rel!r}: {len(blob)} bytes, "
+                          f"manifest says {entry['bytes']}")
+            sha = entry.get("sha256")
+            if isinstance(sha, str) and len(sha) == 64:
+                actual = hashlib.sha256(blob).hexdigest()
+                if actual != sha:
+                    self.fail("MANIFEST_HASH", manifest, None,
+                              f"entry {rel!r}: sha256 mismatch")
+            if target.suffix.lower() == ".png":
+                try:
+                    width, height, _depth, color = self.png_info(target)
+                except (ValueError, OSError, struct.error) as exc:
+                    self.fail("BAD_PNG", target, None, str(exc))
+                    continue
+                dims = entry.get("dimensions")
+                if isinstance(dims, list) and len(dims) == 2:
+                    if [width, height] != dims:
+                        self.fail("MANIFEST_DIMS", manifest, None,
+                                  f"entry {rel!r}: {width}x{height}, "
+                                  f"manifest says {dims[0]}x{dims[1]}")
+                if isinstance(entry.get("rgba"), bool):
+                    # rgba true means PNG colour type 6 (truecolour+alpha).
+                    if (color == 6) != entry["rgba"]:
+                        self.fail("MANIFEST_RGBA", manifest, None,
+                                  f"entry {rel!r}: colour type {color}, "
+                                  f"manifest says rgba={entry['rgba']}")
+
+    def _looks_like_path(self, value: str) -> bool:
+        # Real paths in this repo contain no whitespace; prose such as
+        # manifest.json's target_engine ("Godot 4.0+ (gl_compatibility /
+        # OpenGL ES 3.0, ...)") does, so whitespace disqualifies a string.
+        if not value or any(ch.isspace() for ch in value):
+            return False
+        if "://" in value or value.startswith("res://"):
+            return value.startswith("res://")
+        if "/" in value or "\\" in value:
+            return True
+        return Path(value).suffix.lower() in ASSET_SUFFIXES
+
+    def _walk_manifest(self, manifest: Path, node, json_path: str, base: Path | None):
+        """Yield (json_path, value) for every path-like string in a manifest.
+
+        ``base`` is an extra directory bare filenames resolve against
+        (the sibling ``target`` dir in vendor/pbr_manifest.json).
+        """
+        if isinstance(node, dict):
+            local_base = base
+            target = node.get("target")
+            if isinstance(target, str):
+                cand = self.resolve_manifest_ref(manifest, target)
+                if cand is not None and cand.is_dir():
+                    local_base = cand
+            for key, value in node.items():
+                yield from self._walk_manifest(
+                    manifest, value, f"{json_path}.{key}", local_base
+                )
+            # A truncated hash next to its file: verify the prefix.
+            cue = node.get("cue_sheet")
+            cue_sha = node.get("cue_sheet_sha256")
+            if (
+                isinstance(cue, str)
+                and isinstance(cue_sha, str)
+                and len(cue_sha) == 16
+                and all(c in "0123456789abcdef" for c in cue_sha)
+            ):
+                resolved = self.resolve_manifest_ref(manifest, cue)
+                if resolved is not None and resolved.is_file():
+                    actual = hashlib.sha256(resolved.read_bytes()).hexdigest()
+                    if not actual.startswith(cue_sha):
+                        self.fail(
+                            "MANIFEST_HASH",
+                            manifest,
+                            None,
+                            f"{json_path}.cue_sheet_sha256: prefix "
+                            f"{cue_sha!r} does not match {resolved.name}",
+                        )
+        elif isinstance(node, list):
+            for i, value in enumerate(node):
+                yield from self._walk_manifest(
+                    manifest, value, f"{json_path}[{i}]", base
+                )
+        elif isinstance(node, str) and self._looks_like_path(node):
+            yield json_path, node, base
+
+    def check_manifests(self):
+        manifests = sorted(
+            p for p in self.root.rglob("*manifest*.json")
+            if ".git" not in p.parts
+        )
+        registry = self.root / "themes" / "registry.json"
+        if registry.exists() and registry not in manifests:
+            manifests.append(registry)
+        manifests.sort()
+        for manifest in manifests:
+            if manifest.name == "ASSET_MANIFEST.json":
+                continue  # dedicated check above
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                self.fail("BAD_MANIFEST", manifest, None, f"unparseable: {exc}")
+                continue
+            for json_path, value, base in self._walk_manifest(
+                manifest, data, "$", None
+            ):
+                resolved = self.resolve_manifest_ref(manifest, value)
+                if resolved is None and base is not None:
+                    cand = base / value.replace("\\", "/")
+                    resolved = cand if cand.exists() else None
+                if resolved is None:
+                    self.fail(
+                        "MANIFEST_DANGLING",
+                        manifest,
+                        None,
+                        f"{json_path}: {value!r} does not exist",
+                    )
+
+    def check_provenance(self):
+        if not (self.root / "PROVENANCE.md").exists() and not (
+            self.root / "THIRD_PARTY_LICENSES.md"
+        ).exists():
+            self.fail("MISSING_PROVENANCE", self.root / "PROVENANCE.md", None,
+                      "neither PROVENANCE.md nor THIRD_PARTY_LICENSES.md exists")
+
+    def import_sidecar_info(self):
+        """Non-failing INFO: how many .import sidecars are tracked (m1)."""
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(self.root), "ls-files", "*.import"],
+                capture_output=True, text=True, timeout=30,
+            )
+            tracked = [l for l in result.stdout.splitlines() if l.strip()]
+        except (OSError, subprocess.SubprocessError):
+            tracked = []
+        outside_themes = [t for t in tracked if not t.startswith("themes/")]
+        print(
+            f"INFO .import sidecars tracked: {len(tracked)} "
+            f"(all under themes/: {len(outside_themes) == 0}; "
+            f"outside themes/: {len(outside_themes)}) -- see module "
+            f"docstring for the .import policy (m1)"
+        )
+
+    # -- driver ------------------------------------------------------------
+
+    def run(self) -> int:
+        self.check_pngs()
+        self.check_wavs()
+        self.check_resources()
+        self.check_asset_manifest()
+        self.check_manifests()
+        self.check_provenance()
+        self.import_sidecar_info()
+        for kind, rel, line, message in sorted(self.findings):
+            loc = f"{rel}:{line}" if line is not None else rel
+            print(f"FAIL {kind} {loc}: {message}")
+        total = sum(self.counts.values())
+        by_kind = ", ".join(
+            f"{k}={v}" for k, v in sorted(self.counts.items())
+        )
+        print(
+            f"VERIFY_ASSETS {'PASS' if total == 0 else 'FAIL'} "
+            f"failures={total}"
+            + (f" ({by_kind})" if by_kind else "")
+        )
+        return 1 if total else 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
-    ap.add_argument("--game", action="store_true")
+    ap = argparse.ArgumentParser(
+        description="Verify godot4-asset-vault assets: manifests/hashes, "
+        "PNG dims, WAV format, .tres/.tscn ext_resource paths."
+    )
+    ap.add_argument(
+        "--root", default=str(Path(__file__).resolve().parent.parent),
+        help="repo root to verify (default: parent of tools/)",
+    )
     args = ap.parse_args()
     root = Path(args.root).resolve()
-    failures = 0
-    search_roots = [root / p for p in ("assets", "themes") if (root / p).exists()]
-    sub = root / "addons" / "godot4-asset-vault"
-    if sub.exists():
-        search_roots += [sub / p for p in ("assets", "themes") if (sub / p).exists()]
-    for base in search_roots:
-        for path in base.rglob("*"):
-            if not path.is_file() or path.suffix.lower() not in ASSET_SUFFIXES:
-                continue
-            imp = Path(str(path) + ".import")
-            if not imp.exists():
-                print(f"MISSING IMPORT {path.relative_to(root)}")
-                failures += 1
-            elif not tracked(root, path.relative_to(root)) or not tracked(root, imp.relative_to(root)):
-                print(f"UNTRACKED {path.relative_to(root)}")
-                failures += 1
-    for base in search_roots:
-        for path in base.rglob("*.png"):
-            if "sprites" not in path.parts:
-                continue
-            try:
-                rgba, corner_alpha = png_alpha(path)
-                if not rgba:
-                    print(f"NOT RGBA {path.relative_to(root)}")
-                    failures += 1
-                elif corner_alpha != 0:
-                    print(f"OPAQUE EDGE {path.relative_to(root)}")
-                    failures += 1
-            except Exception as exc:
-                print(f"BAD IMAGE {path.relative_to(root)} {exc}")
-                failures += 1
-    if args.game:
-        pattern = re.compile(r'res://(assets|addons/godot4-asset-vault)/[A-Za-z0-9_./-]+')
-        for rel in REFERENCE_FILES:
-            f = root / rel
-            if not f.exists():
-                continue
-            for match in pattern.findall(f.read_text(encoding="utf-8")):
-                target = root / match.replace("res://", "")
-                if not target.exists():
-                    print(f"MISSING REFERENCE {match} in {rel}")
-                    failures += 1
-    if not (root / "PROVENANCE.md").exists() and not (root / "THIRD_PARTY_LICENSES.md").exists():
-        print("MISSING PROVENANCE.md")
-        failures += 1
-    print(f"VERIFY_ASSETS {'PASS' if failures == 0 else 'FAIL'} failures={failures}")
-    return 1 if failures else 0
+    if not root.is_dir():
+        print(f"FAIL MISSING_ROOT {root}: not a directory")
+        return 1
+    return Verifier(root).run()
 
 
 if __name__ == "__main__":
     sys.exit(main())
-
-
