@@ -393,7 +393,9 @@ def generate_background_asset(
         hex_to_rgb(pal["primary"]),
         hex_to_rgb(pal["secondary"]),
         hex_to_rgb(pal["accent"]),
-        seed=abs(hash(f"{app_name}:{theme_prompt}")) % 10000,
+        seed=int.from_bytes(
+            hashlib.sha256(f"{app_name}:{theme_prompt}".encode("utf-8")).digest()[:4], "big"
+        ) % 10000,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(output_path, format="PNG")
