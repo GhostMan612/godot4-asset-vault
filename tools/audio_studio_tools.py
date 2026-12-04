@@ -49,6 +49,15 @@ def _ollama_base_url() -> str:
 
 OLLAMA_HOST = _ollama_base_url()
 
+# Path sandbox + clamps (M45/M36): every MCP write path goes through these.
+# ROOT is on sys.path by the time _ollama_base_url() returns, so this import
+# works the same way the lazy studio_service.foundry_config import below does.
+from studio_service.path_sandbox import (
+    clamp_dimension,
+    clamp_sfx_duration,
+    sandboxed_path,
+)
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -270,9 +279,9 @@ def generate_cue_sheet(arguments: dict) -> dict:
 def synthesize_sfx(arguments: dict) -> dict:
     spec = arguments["spec"]
     kind = str(spec.get("kind", "noise_burst"))
-    duration = float(spec.get("duration", 0.25))
+    duration = clamp_sfx_duration(spec.get("duration", 0.25))
     rate = int(spec.get("sample_rate", 44100))
-    out_path = ROOT / str(arguments["out_path"])
+    out_path = sandboxed_path(str(arguments["out_path"]), ROOT)
     rng = np.random.default_rng(int(spec.get("seed", 0)))
     t = np.linspace(0.0, duration, int(rate * duration), endpoint=False)
 
@@ -296,7 +305,7 @@ def synthesize_sfx(arguments: dict) -> dict:
 
 def master_audio(arguments: dict) -> dict:
     source = ROOT / str(arguments["source_path"])
-    out_path = ROOT / str(arguments["out_path"])
+    out_path = sandboxed_path(str(arguments["out_path"]), ROOT)
     target_peak_db = float(arguments.get("target_peak_db", -1.5))
     soft_clip = bool(arguments.get("soft_clip", True))
     fade_ms = int(arguments.get("fade_ms", 3))
@@ -347,7 +356,7 @@ def master_audio(arguments: dict) -> dict:
 
 def tts_synthesize(arguments: dict) -> dict:
     text = str(arguments["text"])
-    out_path = ROOT / str(arguments["out_path"])
+    out_path = sandboxed_path(str(arguments["out_path"]), ROOT)
     voice = str(arguments.get("voice", "en_US-lessac-medium"))
     command_template = os.environ.get("TTS_COMMAND") or (
         "piper --model {voice} --output_file {out}"
@@ -426,8 +435,9 @@ def _foundry_module():
 def _foundry_output(value: str | None) -> Path | None:
     if not value:
         return None
-    path = Path(value)
-    return path if path.is_absolute() else ROOT / path
+    # Caller-supplied foundry output paths must stay inside the vault (M45);
+    # absolute paths outside ROOT and ".." escapes raise ValueError.
+    return sandboxed_path(value, ROOT)
 
 
 def foundry_apk_bundle(arguments: dict) -> dict:
@@ -485,9 +495,7 @@ def generate_sheet_image(arguments: dict) -> dict:
     backend_module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(backend_module)
 
-    output_path = Path(str(arguments["output_path"]))
-    if not output_path.is_absolute():
-        output_path = ROOT / output_path
+    output_path = sandboxed_path(str(arguments["output_path"]), ROOT)
     backend = str(arguments.get("backend", backend_env))
     if backend == "auto":
         backend = backend_env
@@ -495,8 +503,8 @@ def generate_sheet_image(arguments: dict) -> dict:
         prompt=str(arguments["prompt"]),
         output_path=output_path,
         backend=backend,
-        width=int(arguments.get("width", 1344)),
-        height=int(arguments.get("height", 768)),
+        width=clamp_dimension(arguments.get("width", 1344), 1344),
+        height=clamp_dimension(arguments.get("height", 768), 768),
         steps=int(arguments.get("steps", 24)),
         cfg=float(arguments.get("cfg", 6.5)),
         seed=arguments.get("seed"),

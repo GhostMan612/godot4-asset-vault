@@ -1,0 +1,185 @@
+# As Above, So Below. As Within, So Without.
+# The Future Dictates the Past and the Past is Always Present.
+
+"""Shared path sandbox + caller-controlled value clamps for the forge.
+
+Single canonical home for the checks every MCP/REST write path must apply
+(M45, M36, M37, m25). Modelled on ``tools/sync_cc0_pbr_api.py:63-74``
+(``write_safe_file``): resolve the candidate, then require it to stay
+relative to the vault root with :meth:`pathlib.Path.is_relative_to`.
+``Path.resolve()`` also collapses ``..`` segments and resolves symlinks, so
+a symlink planted inside the vault that points outside it is caught too.
+
+Bounds (all clamps are silent clamps to the documented range, matching the
+existing ``forge_backgrounds`` shape of ``min(MAX, max(MIN, value))``):
+
+- Image dimensions: 256-2560 px per side (``MIN/MAX_IMAGE_DIMENSION``).
+  Copied from the pre-existing ``forge_backgrounds`` clamp; a 2560x2560 RGBA
+  image is ~26 MB, while an unclamped 100000x100000 request allocates a
+  ~30 GB NumPy array (M36).
+- Sprite grid: cols/rows 1-64, cell 8-512 px. The sheet itself is
+  additionally capped at 4096 px per side (``MAX_SPRITE_SHEET_DIMENSION``):
+  ``cell`` is reduced when ``cols * cell`` or ``rows * cell`` would exceed
+  it, so the normalisation canvas can never exceed 4096x4096 RGBA (~67 MB).
+- Audio durations: BGM loops 1.0-120.0 s (``MIN_BGM_DURATION_S`` /
+  ``MAX_DURATION_S``); a 120 s mono 16-bit 44.1 kHz loop is ~10.6 MB.
+  No prior duration clamp existed in the cue code; 1.0-120.0 is the new
+  bound. Procedural SFX specs share the same 120 s max with a 0.05 s
+  floor (``MIN_SFX_DURATION_S``), matching the 0.05 floor already used by
+  ``studio_service/tcs_audio_bridge.py`` for TCS durations.
+- Image-API URLs: only ``http``/``https`` with a host. ``file://`` and
+  every other scheme are rejected (m25). No host allowlist: a local
+  OpenAI-compatible server (including localhost) is a legitimate endpoint.
+
+Import rules: this module is stdlib-only, so both ``studio_service/`` and
+``tools/`` can import it without circular imports. ``tools/`` scripts must
+have the vault root on ``sys.path`` first (they already do this for
+``studio_service.foundry_config``).
+"""
+
+from __future__ import annotations
+
+import re
+import urllib.parse
+from pathlib import Path
+
+# --- Image dimensions (M36; copied from the forge_backgrounds clamp) ---
+MIN_IMAGE_DIMENSION = 256
+MAX_IMAGE_DIMENSION = 2560
+
+# --- Sprite sheet grid (M36) ---
+MIN_SPRITE_COLS = 1
+MAX_SPRITE_COLS = 64
+MIN_SPRITE_ROWS = 1
+MAX_SPRITE_ROWS = 64
+MIN_SPRITE_CELL = 8
+MAX_SPRITE_CELL = 512
+MAX_SPRITE_SHEET_DIMENSION = 4096
+
+# --- Audio durations (M36) ---
+MIN_BGM_DURATION_S = 1.0
+MAX_DURATION_S = 120.0
+MIN_SFX_DURATION_S = 0.05
+
+_CUE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+_CONTROL_RE = re.compile(r"[\x00-\x1f]")
+
+
+def sandboxed_path(value: str | Path, root: str | Path) -> Path:
+    """Resolve a caller-supplied path and require it to stay under ``root``.
+
+    Relative values are resolved against ``root``; absolute values are
+    honoured only when they already live under ``root``. ``..`` escapes
+    and symlinks pointing outside ``root`` raise :class:`ValueError`.
+    """
+    root_resolved = Path(root).resolve()
+    path = Path(str(value))
+    candidate = (root_resolved / path).resolve() if not path.is_absolute() else path.resolve()
+    if not candidate.is_relative_to(root_resolved):
+        raise ValueError(f"Blocked path outside vault root {root_resolved}: {value!r}")
+    return candidate
+
+
+def sandboxed_output(value: str | Path | None, default_rel: str, root: str | Path) -> Path:
+    """Resolve a caller-supplied output root under ``root`` (M45).
+
+    ``None``/empty falls back to ``<root>/generated_bundles/<default_rel>``,
+    matching the previous ``resolve_output`` default. Anything else goes
+    through :func:`sandboxed_path`.
+    """
+    if value is None or str(value).strip() == "":
+        return Path(root).resolve() / "generated_bundles" / default_rel
+    return sandboxed_path(value, root)
+
+
+def join_under(base: str | Path, *parts: str | Path) -> Path:
+    """Join ``parts`` onto ``base`` and require the result to stay under it.
+
+    Use for caller-controlled filenames (cue ``source``/``id``) so a
+    ``../`` segment can never escape the containing directory (M37).
+    """
+    base_resolved = Path(base).resolve()
+    target = base_resolved.joinpath(*[str(p) for p in parts]).resolve()
+    if not target.is_relative_to(base_resolved):
+        raise ValueError(f"Blocked path escaping {base_resolved}: {parts!r}")
+    return target
+
+
+def clamp_dimension(value: object, default: int) -> int:
+    """Clamp an image dimension to MIN_IMAGE_DIMENSION..MAX_IMAGE_DIMENSION."""
+    try:
+        return min(MAX_IMAGE_DIMENSION, max(MIN_IMAGE_DIMENSION, int(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return min(MAX_IMAGE_DIMENSION, max(MIN_IMAGE_DIMENSION, default))
+
+
+def clamp_sprite_grid(
+    cols: object, rows: object, cell: object
+) -> tuple[int, int, int]:
+    """Clamp a sprite-sheet grid; also cap the sheet at 4096 px per side."""
+    try:
+        cols_i = int(cols)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        cols_i = 4
+    try:
+        rows_i = int(rows)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        rows_i = 2
+    try:
+        cell_i = int(cell)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        cell_i = 256
+    cols_i = min(MAX_SPRITE_COLS, max(MIN_SPRITE_COLS, cols_i))
+    rows_i = min(MAX_SPRITE_ROWS, max(MIN_SPRITE_ROWS, rows_i))
+    cell_i = min(MAX_SPRITE_CELL, max(MIN_SPRITE_CELL, cell_i))
+    # The normalisation canvas is cell*cols by cell*rows; keep it bounded
+    # even when every individual value is in range (64 cols x 512 cell
+    # would otherwise be a 32768 px wide canvas).
+    sheet_cap = max(1, MAX_SPRITE_SHEET_DIMENSION // max(cols_i, rows_i))
+    cell_i = min(cell_i, sheet_cap)
+    return cols_i, rows_i, cell_i
+
+
+def clamp_bgm_duration(value: object, default: float = 8.0) -> float:
+    """Clamp a BGM loop duration to MIN_BGM_DURATION_S..MAX_DURATION_S."""
+    try:
+        return min(MAX_DURATION_S, max(MIN_BGM_DURATION_S, float(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return min(MAX_DURATION_S, max(MIN_BGM_DURATION_S, default))
+
+
+def clamp_sfx_duration(value: object, default: float = 0.25) -> float:
+    """Clamp a procedural SFX duration to MIN_SFX_DURATION_S..MAX_DURATION_S."""
+    try:
+        return min(MAX_DURATION_S, max(MIN_SFX_DURATION_S, float(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return min(MAX_DURATION_S, max(MIN_SFX_DURATION_S, default))
+
+
+def validate_http_url(url: str) -> str:
+    """Allow only http/https URLs with a host; reject file:// etc. (m25)."""
+    parsed = urllib.parse.urlparse(str(url).strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Blocked non-http(s) URL: {url!r}")
+    return str(url)
+
+
+def sanitize_cue_id(cue_id: object) -> str:
+    """Validate a cue id for use as a filename and GDScript key (M37).
+
+    Allows letters, digits, ``_``, ``-`` and ``.`` (leading char must not
+    be ``-``/``.``); rejects ``/``, ``\\``, ``..`` and absolute paths.
+    """
+    text = str(cue_id).strip()
+    if not text or ".." in text or not _CUE_ID_RE.match(text):
+        raise ValueError(f"Blocked unsafe cue id: {cue_id!r}")
+    return text
+
+
+def escape_gdscript_string(value: object) -> str:
+    """Escape a value interpolated into a double-quoted GDScript string (M37)."""
+    text = str(value)
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    text = text.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    text = _CONTROL_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", text)
+    return text

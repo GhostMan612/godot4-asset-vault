@@ -46,6 +46,12 @@ from studio_service.android_apk_bundle import (
     render_gradient_backdrop,
 )
 from studio_service.foundry_config import FoundryConfig
+from studio_service.path_sandbox import (
+    clamp_dimension,
+    clamp_sprite_grid,
+    sandboxed_output,
+    validate_http_url,
+)
 
 FORGE_DIR = ROOT / "generated_bundles"
 
@@ -64,11 +70,12 @@ def slugify(text: str) -> str:
 
 
 def resolve_output(value: str | Path | None, default_rel: str) -> Path:
-    """Resolve a caller-supplied output path. Relative paths stay inside the vault."""
-    if value is None or str(value).strip() == "":
-        return FORGE_DIR / default_rel
-    path = Path(value)
-    return path if path.is_absolute() else ROOT / path
+    """Resolve a caller-supplied output path. Relative paths stay inside the vault.
+
+    Absolute paths are honoured only when they live under the vault root;
+    ``..`` escapes and symlinks pointing outside it raise ValueError (M45).
+    """
+    return sandboxed_output(value, default_rel, ROOT)
 
 
 def sha256_of(path: Path) -> str:
@@ -225,6 +232,7 @@ def _generate_via_api(
     if not key:
         raise RuntimeError("IMAGE_API_KEY / OPENAI_API_KEY is not configured")
     endpoint = base if base.endswith("/images/generations") else f"{base}/images/generations"
+    endpoint = validate_http_url(endpoint)
     model = os.environ.get("IMAGE_API_MODEL", "gpt-image-1")
     payload = {
         "model": model,
@@ -244,7 +252,7 @@ def _generate_via_api(
     if item.get("b64_json"):
         raw = base64.b64decode(item["b64_json"])
     elif item.get("url"):
-        with urllib.request.urlopen(item["url"], timeout=120) as resp:
+        with urllib.request.urlopen(validate_http_url(item["url"]), timeout=120) as resp:
             raw = resp.read()
     else:
         raise RuntimeError("image API response contained neither b64_json nor url")
@@ -372,6 +380,11 @@ def generate_image(
 ) -> dict:
     """Generate one image through the best available backend, with fallback."""
     c = cfg or FoundryConfig()
+    # Caller-controlled dimensions are clamped before any backend (or the
+    # procedural NumPy renderer) sees them: width=100000 would otherwise
+    # allocate a ~30 GB array (M36).
+    width = clamp_dimension(width, 1024)
+    height = clamp_dimension(height, 1024)
     final_seed = int(seed) if seed is not None else int.from_bytes(
         hashlib.sha256(f"{prompt}:{width}x{height}".encode("utf-8")).digest()[:4], "big"
     )
@@ -527,6 +540,9 @@ def forge_sprite_package(
 ) -> dict:
     """Brief -> chroma-key sheet -> normalized atlas + normal/spec + SpriteFrames."""
     c = cfg or FoundryConfig()
+    # Clamp the caller-controlled grid before any pixel allocation: the
+    # normalisation canvas is cell*cols by cell*rows (M36).
+    cols, rows, cell = clamp_sprite_grid(cols, rows, cell)
     final_seed = int(seed) if seed is not None else int.from_bytes(
         hashlib.sha256(f"{name}:{brief}".encode("utf-8")).digest()[:4], "big"
     ) % 100_000
@@ -751,7 +767,7 @@ def forge_ui_kit(
 def run_self_test() -> dict:
     import tempfile
 
-    with tempfile.TemporaryDirectory(prefix="image_forge_selftest_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="image_forge_selftest_", dir=ROOT) as tmp:
         plan = plan_assets("self test brief", "SelfTest", "tactical")
         assert plan["sprites"] and plan["backgrounds"]
         sprite = forge_sprite_package(
