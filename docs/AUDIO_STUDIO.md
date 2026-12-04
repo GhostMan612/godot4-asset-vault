@@ -75,8 +75,12 @@ Self-test: `python tools/local_image_backend.py --self-test`.
 
 ## Vault integration
 
-Cue sheets live in `audio/cue_sheet.json`. Packed output lands in the target
-game's `audio/packed/` folder with:
+`generate_cue_sheet` writes the cue sheet it builds (default
+`<output_dir>/cue_sheet.json`, overridable via `cue_sheet_path`) and returns
+that path as `cue_sheet_path`; `pack_cues` packs exactly the sheet passed
+as `cue_sheet` — there is no default sheet, so the stale committed
+`audio/cue_sheet.json` is never packed by the tool chain. Packed output
+lands in the target game's `audio/packed/` folder with:
 
 - normalized WAV clips
 - `audio_bus_layout.tres` (Music / SFX / VOX / Ambience over Master)
