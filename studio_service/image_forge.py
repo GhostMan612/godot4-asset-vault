@@ -590,12 +590,15 @@ def forge_sprite_package(
             normalized.crop((col * cell, row * cell, (col + 1) * cell, (row + 1) * cell)).save(fp, format="PNG")
             frame_files.append(fp.relative_to(out_dir).as_posix())
 
-    try:
-        res_rel = f"res://{sheet_path.relative_to(ROOT).as_posix()}"
-    except ValueError:
-        # Output lives outside the vault (e.g. a caller-supplied staging dir).
-        # Keep an absolute path so the consuming project can relocate the sheet.
-        res_rel = sheet_path.resolve().as_posix()
+    # M9: the sheet path is relative to the .tres file (the PR #1 pattern).
+    # The old code emitted res://generated_bundles/... which dangles in
+    # any consuming project — generated_bundles/ is gitignored and does
+    # not exist there (TacPlanShooter vendored the pack byte-identical and
+    # dropped the submodule, so a forged pack arrived with a dangling
+    # sheet reference). A path relative to the .tres file works whether
+    # the output lives inside the vault or in a caller-supplied staging
+    # dir, because the sheet and the .tres always ship in the same pack.
+    res_rel = Path(os.path.relpath(sheet_path, res_dir)).as_posix()
     tres = res_dir / f"{slug}_sprite_frames.tres"
     tres.write_text(
         _sprite_frames_resource(res_rel, slug, cols, rows, cell, frame_speed), encoding="utf-8"
