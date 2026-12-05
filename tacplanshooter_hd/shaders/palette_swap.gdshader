@@ -12,14 +12,17 @@ const vec3 KEY_OPTIC = vec3(0.0, 1.0, 0.0);
 
 void fragment() {
 	vec4 base = texture(TEXTURE, UV);
+	// Swap only the RGB channels: the input alpha must survive the
+	// palette swap (M10/m3 — assigning the whole vec4 made every
+	// semi-transparent pixel fully opaque).
 	if (length(base.rgb - KEY_PRIMARY) < 0.15) {
-		base = squad_color;
+		base.rgb = squad_color.rgb;
 	} else if (length(base.rgb - KEY_SECONDARY) < 0.15) {
-		base = trim_color;
+		base.rgb = trim_color.rgb;
 	} else if (length(base.rgb - KEY_ARMOR) < 0.15) {
-		base = armor_color;
+		base.rgb = armor_color.rgb;
 	} else if (length(base.rgb - KEY_OPTIC) < 0.15) {
-		base = optic_color;
+		base.rgb = optic_color.rgb;
 	}
 	COLOR = base;
 }

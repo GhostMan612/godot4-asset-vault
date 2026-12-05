@@ -401,6 +401,20 @@ class Verifier:
                         f"{json_path}: {value!r} does not exist",
                     )
 
+    def check_gd_color_bytes(self):
+        """M10 gate: Color(0x..) takes 0.0-1.0 floats, so byte values
+        render blown-out HDR. 0-255 colors must use Color8()."""
+        for path in sorted(self.root.rglob("*.gd")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="strict")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for i, line in enumerate(text.splitlines(), 1):
+                if "Color(0x" in line:
+                    self.fail("GD_COLOR_BYTES", path, i,
+                              "Color(0x..) passes 0-255 bytes to a "
+                              "0.0-1.0 float constructor; use Color8()")
+
     def check_provenance(self):
         if not (self.root / "PROVENANCE.md").exists() and not (
             self.root / "THIRD_PARTY_LICENSES.md"
@@ -435,6 +449,7 @@ class Verifier:
         self.check_asset_manifest()
         self.check_manifests()
         self.check_provenance()
+        self.check_gd_color_bytes()
         self.import_sidecar_info()
         for kind, rel, line, message in sorted(self.findings):
             loc = f"{rel}:{line}" if line is not None else rel
