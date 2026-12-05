@@ -51,6 +51,7 @@ from studio_service.path_sandbox import (
     sandboxed_output,
     validate_http_url,
 )
+from bootstrap_vault import build_theme_tres
 
 FORGE_DIR = ROOT / "generated_bundles"
 
@@ -727,6 +728,64 @@ def forge_splash_screens(
     return {"status": "ok", "output_dir": str(out_dir), "splash": records}
 
 
+def _theme_color(rgb: tuple[int, int, int], alpha: float, scale: float = 1.0) -> str:
+    """Format a 0-255 RGB tuple + alpha as a Godot Color string.
+
+    ``scale`` darkens/lightens the color before formatting (the kit theme
+    derives its dark slate from the palette's secondary color).
+    """
+    def fmt(v: float) -> str:
+        v = round(v, 6)
+        return str(int(v)) if v == int(v) else repr(v)
+
+    r, g, b = (min(255, max(0, round(c * scale))) for c in rgb)
+    return f"{fmt(r / 255)}, {fmt(g / 255)}, {fmt(b / 255)}, {fmt(alpha)}"
+
+
+def _ui_kit_demo_scene() -> str:
+    """Demo scene for a forged UI kit: a NinePatchRect frame using the
+    kit's panel art, under the kit's Theme. Paths are relative to the
+    scene file, which ships in the same directory as the theme and the
+    PNGs. No uid: Godot assigns one on import, so two kits never clash.
+    """
+    return """[gd_resource type="PackedScene" load_steps=3 format=3]
+
+[ext_resource type="Theme" path="forge_ui_theme.tres" id="1_theme"]
+[ext_resource type="Texture2D" path="panel_640x360.png" id="2_panel"]
+
+[node name="UiKitDemo" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme = ExtResource("1_theme")
+
+[node name="Panel" type="NinePatchRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+texture = ExtResource("2_panel")
+patch_margin_left = 28
+patch_margin_top = 28
+patch_margin_right = 28
+patch_margin_bottom = 28
+
+[node name="Button" type="Button" parent="."]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -90.0
+offset_top = -22.0
+offset_right = 90.0
+offset_bottom = 22.0
+text = "Forge UI Kit"
+"""
+
+
 def forge_ui_kit(
     brief: str,
     output_root: str | Path | None = None,
@@ -752,12 +811,6 @@ def forge_ui_kit(
     d.rounded_rectangle((36, 36, 604, 96), radius=12, fill=(*accent, 210))
     sheets["panel_640x360"] = panel
 
-    icon = Image.new("RGBA", (128, 128), (255, 0, 255, 255))
-    di = ImageDraw.Draw(icon)
-    di.ellipse((18, 18, 110, 110), outline=(*highlight, 255), width=7)
-    di.polygon([(64, 30), (94, 64), (64, 98), (34, 64)], fill=(*accent, 235))
-    sheets["icon_set_placeholder"] = icon
-
     records = []
     for name, img in sheets.items():
         fp = out_dir / f"{name}.png"
@@ -776,6 +829,35 @@ def forge_ui_kit(
         cfg=c,
     )
     records.append({"name": "icons_ai_sheet", **gen})
+    # M13: emit a loadable Theme .tres reusing bootstrap_vault's theme
+    # builder (StyleBoxFlat buttons + a nine-patch StyleBoxTexture panel
+    # using the kit's real panel art), plus a demo scene showing the
+    # NinePatchRect frame. A Theme resource cannot contain a NinePatchRect
+    # node, so the scene is how the nine-patch part ships loadable.
+    # M41: the magenta icon_set_placeholder is gone — no dummy art ships
+    # in the kit anymore. If a kit needs an icon sheet and none exists,
+    # the manifest simply has no icon entry instead of a magenta diamond.
+    theme_colors = {
+        "panel_bg": _theme_color(secondary, 0.94, scale=0.35),
+        "panel_border": _theme_color(accent, 1.0),
+        "btn_normal_bg": _theme_color(secondary, 1.0, scale=0.5),
+        "btn_normal_border": _theme_color(accent, 1.0),
+        "btn_hover_bg": _theme_color(secondary, 1.0, scale=0.75),
+        "btn_hover_border": _theme_color(highlight, 1.0),
+        "btn_pressed_bg": _theme_color(highlight, 0.2),
+        "btn_pressed_border": _theme_color(highlight, 1.0),
+        "font_hover_color": _theme_color(highlight, 1.0),
+        "font_pressed_color": _theme_color(highlight, 1.0),
+    }
+    theme_path = out_dir / "forge_ui_theme.tres"
+    theme_path.write_text(
+        build_theme_tres(colors=theme_colors, panel_texture="panel_640x360.png"),
+        encoding="utf-8",
+    )
+    records.append({"name": "forge_ui_theme", "path": str(theme_path), "sha256": sha256_of(theme_path)})
+    demo_path = out_dir / "ui_kit_demo.tscn"
+    demo_path.write_text(_ui_kit_demo_scene(), encoding="utf-8")
+    records.append({"name": "ui_kit_demo", "path": str(demo_path), "sha256": sha256_of(demo_path)})
     (out_dir / "pack_manifest.json").write_text(
         json.dumps({"status": "ok", "ui": records, "palette": pal}, indent=2) + "\n", encoding="utf-8"
     )
