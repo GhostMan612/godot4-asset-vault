@@ -62,6 +62,33 @@ def build_theme(theme_id: str, pal: dict) -> None:
     wall.save(d / "wall_atlas.png")
     normal_map(wall).save(d / "wall_atlas_n.png")
     props.save(d / "props_atlas.png")
+    # Provenance is per file (M3): every atlas this tool generates is
+    # procedural. tools/pack_cc0_themes.py later overwrites only the two
+    # floor entries with CC0_CURATED; wall/props keep this label.
+    files = {
+        "floor_atlas.png": {
+            "provenance": "ORIGINAL_PROCEDURAL",
+            "generator": "tools/build_theme_packs.py",
+        },
+        "floor_atlas_n.png": {
+            "provenance": "ORIGINAL_PROCEDURAL",
+            "generator": "tools/build_theme_packs.py",
+            "derived_from": "floor_atlas.png",
+        },
+        "wall_atlas.png": {
+            "provenance": "ORIGINAL_PROCEDURAL",
+            "generator": "tools/build_theme_packs.py",
+        },
+        "wall_atlas_n.png": {
+            "provenance": "ORIGINAL_PROCEDURAL",
+            "generator": "tools/build_theme_packs.py",
+            "derived_from": "wall_atlas.png",
+        },
+        "props_atlas.png": {
+            "provenance": "ORIGINAL_PROCEDURAL",
+            "generator": "tools/build_theme_packs.py",
+        },
+    }
     meta = {
         "theme_id": theme_id,
         "floor_tiles": 4,
@@ -69,7 +96,7 @@ def build_theme(theme_id: str, pal: dict) -> None:
         "props": 4,
         "palette": {"floor": "#%02X%02X%02X" % pal["floor"], "wall": "#%02X%02X%02X" % pal["wall"], "trim": "#%02X%02X%02X" % pal["trim"]},
         "grid_color": list(pal["grid"]),
-        "provenance": "ORIGINAL_PROCEDURAL",
+        "files": files,
     }
     (d / "theme_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     for png in d.glob("*.png"):

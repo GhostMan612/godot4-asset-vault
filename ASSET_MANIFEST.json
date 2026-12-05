@@ -2,24 +2,24 @@
   "assets": [
     {
       "path": "themes/ancestral_crypt/floor_atlas.png",
-      "bytes": 3881,
+      "bytes": 842,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "cb602d1d5ea52593fef2bb78e0446e9bf1dbe02ff25e55f54eb80382584299d0",
+      "sha256": "12bcfe8af45f3f385fe23a1c7041fdfa5645204e0cbac802f047294287bba026",
       "provenance": "CC0_CURATED"
     },
     {
       "path": "themes/ancestral_crypt/floor_atlas_n.png",
-      "bytes": 6377,
+      "bytes": 1758,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "97cd346e198ba78e89f775e79e873a062964f984113783a51fa3cefded7109f8",
+      "sha256": "233298fb98b6b3d6b4840e73ad19ae84b4a87c287af25977d64e3e137cbcde03",
       "provenance": "CC0_CURATED"
     },
     {
@@ -31,7 +31,7 @@
       ],
       "rgba": true,
       "sha256": "feee53bb6f12bf46d0a96277b6182abdc4d9e51578fded0d72013f4a7d13e7d7",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/ancestral_crypt/wall_atlas.png",
@@ -42,7 +42,7 @@
       ],
       "rgba": true,
       "sha256": "c16790aecb9bf9ce351df3534646cfbc27b53fbbf0bc777f36771dc3f58c6ef4",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/ancestral_crypt/wall_atlas_n.png",
@@ -53,28 +53,28 @@
       ],
       "rgba": true,
       "sha256": "fc7ae2da7c1eb72ebfeece58745a9d9d7c7d9b19e470844fa4e0fa7080d54483",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/bank_vault/floor_atlas.png",
-      "bytes": 3881,
+      "bytes": 805,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "cb602d1d5ea52593fef2bb78e0446e9bf1dbe02ff25e55f54eb80382584299d0",
+      "sha256": "1134d428c9140310d22bc59bdc251e91b0fabd5d9e92d1b15ee81cf44b666cd6",
       "provenance": "CC0_CURATED"
     },
     {
       "path": "themes/bank_vault/floor_atlas_n.png",
-      "bytes": 6377,
+      "bytes": 1738,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "97cd346e198ba78e89f775e79e873a062964f984113783a51fa3cefded7109f8",
+      "sha256": "03e93f02c87728c8669c53cc4e6a1cdb8edad67b7e18598132f7aee70a6561d9",
       "provenance": "CC0_CURATED"
     },
     {
@@ -86,7 +86,7 @@
       ],
       "rgba": true,
       "sha256": "7e2d24824cb93a70499fcbd1e9bc72ae7e46e3eb4f70a23b8f722b671eaf6632",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/bank_vault/wall_atlas.png",
@@ -97,7 +97,7 @@
       ],
       "rgba": true,
       "sha256": "63c4fbe3c7734e1cfb32b157825cc9e8555a8dee843c5c5c18e8a99bc60cf7e0",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/bank_vault/wall_atlas_n.png",
@@ -108,28 +108,28 @@
       ],
       "rgba": true,
       "sha256": "cce44e154c4b2f99bbe00d98493d7a99fb03f105535ddbfb0af9aca0fe6a2674",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/industrial_warehouse/floor_atlas.png",
-      "bytes": 1897,
+      "bytes": 4841,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "ca5c73dbd48acf4309b7e38f100646c7ab9e8fe14503a2e143fe51d619b568c0",
+      "sha256": "8cee4d46fe839904178e26ce5f0a73edef26b6cc9c9fcd37b1443d060dc894d0",
       "provenance": "CC0_CURATED"
     },
     {
       "path": "themes/industrial_warehouse/floor_atlas_n.png",
-      "bytes": 2849,
+      "bytes": 8222,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "208e56ca7c244b647f27dca40e9c9161a3d86a21ea3788c308f5b96f7a12f1ba",
+      "sha256": "63beccee31016815a01d5ba92f8912ec692fb868fb51f343fffbe3059f53e228",
       "provenance": "CC0_CURATED"
     },
     {
@@ -141,7 +141,7 @@
       ],
       "rgba": true,
       "sha256": "05a2caf5a81a0df9523435ef4bb7a0679367c1c5136eb54101131fd1c4712204",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/industrial_warehouse/wall_atlas.png",
@@ -152,7 +152,7 @@
       ],
       "rgba": true,
       "sha256": "256f80850ad30b11a191df12544afed787207677b4f661f064cae93a8dbb57af",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/industrial_warehouse/wall_atlas_n.png",
@@ -163,28 +163,28 @@
       ],
       "rgba": true,
       "sha256": "76d7232bbdea508377204f997d0427f6662df580e0648ac910b88fd6db84f76c",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/moonbase_lab/floor_atlas.png",
-      "bytes": 1897,
+      "bytes": 5214,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "ca5c73dbd48acf4309b7e38f100646c7ab9e8fe14503a2e143fe51d619b568c0",
+      "sha256": "6c99d8b00defd07adc7215cd6f96b1989dada371df2960503bf60fe65a1d09e2",
       "provenance": "CC0_CURATED"
     },
     {
       "path": "themes/moonbase_lab/floor_atlas_n.png",
-      "bytes": 2849,
+      "bytes": 8925,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "208e56ca7c244b647f27dca40e9c9161a3d86a21ea3788c308f5b96f7a12f1ba",
+      "sha256": "25a436de622be2369ff2474afd9d4bf26ad958d7c0f1b1f2a6922b39f998acd6",
       "provenance": "CC0_CURATED"
     },
     {
@@ -196,7 +196,7 @@
       ],
       "rgba": true,
       "sha256": "fd1fb36832e29381be8ffd58b86e25ab3d2e0dfe43766455273ee92d16f73d26",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/moonbase_lab/wall_atlas.png",
@@ -207,7 +207,7 @@
       ],
       "rgba": true,
       "sha256": "a12d874efdc53347ca4e7c19b418472bfdd71fbd9bd0dda6523187073d6aefff",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/moonbase_lab/wall_atlas_n.png",
@@ -218,7 +218,7 @@
       ],
       "rgba": true,
       "sha256": "0256083caca6f6300ad83f85cb7b2b4656e628edc6bec30e6c6d21f006479953",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/tactical_compound/floor_atlas.png",
@@ -251,7 +251,7 @@
       ],
       "rgba": true,
       "sha256": "c8ea39f7fea21c9fea02bf26f4d46f89de3033f449ad1f790a2478e752e76e2d",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/tactical_compound/wall_atlas.png",
@@ -262,7 +262,7 @@
       ],
       "rgba": true,
       "sha256": "fcbb91d77298457659c975a2f3b0232afe2be3ef9217309cca03f6bee869d1af",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "themes/tactical_compound/wall_atlas_n.png",
@@ -273,7 +273,7 @@
       ],
       "rgba": true,
       "sha256": "0a4bc408545724bf5003b74657d5a60a27be854d2b19d7ed992b635a9a27cf85",
-      "provenance": "CC0_CURATED"
+      "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
       "path": "vendor/cc0_topdown/dungeon/.gitattributes",
