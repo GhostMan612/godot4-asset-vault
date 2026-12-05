@@ -214,3 +214,15 @@ placeholders), D12 (Tagger carve-out mechanism must be designed and
 reconciled with Pack 10's unconditional rows). **Delta track, not a full
 re-audit** — the remaining open items (C3 severity, SHA placeholders,
 carve-out mechanism) are narrow questions.
+
+---
+
+# MCP Servers, Local Tool Bridges & Multi-Agent Orchestration — Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 5 Dec 2026. Keep in repo so any agent working the vault can read the same source. This book OVERLAPS set #21 (MCP Servers & Agent Orchestration, 21 pp) heavily — it is the hardened 2026 revision of the same territory, not a replacement; read the overlap diff (§10 of the notes) before re-teaching anything.
+
+- `mcp_tool_bridges_multiagent_complete_masterbook_3_5mtm.pdf` — MCP Servers, Local Tool Bridges & Multi-Agent Orchestration — Complete 10-Pack Masterbook, all 10 packs, 12 pp A4 (Pack 10 first, then Packs 1–9; real Title/Subject metadata, Author Gemini, no date/version; names the protocol version 2026-07-28). Packs: 1 MCP Transports (2026); 2 Tools, Resources & Schemas; 3 Localhost Security; 4 Studio REST/MCP Bridges; 5 Multi-Agent Orchestration; 6 Context & Compaction; 7 Timeouts & Process Groups; 8 Injection & Sandboxing; 9 Inspector & Contract CI; 10 Gallery, Decoder & Index (4 blueprints, 22-row decoder, 4 agent prompts, 10 Golden Rules).
+
+Fit here — STRONGEST FIT of any repo: the vault runs a stdlib single-shot JSON-RPC POST MCP server (`--http`, port 8790) plus a REST forge API on 127.0.0.1:8787. Do NOT conflate the two ports: REST 8787 is keyed (`X-Vault-API-Key` or `Authorization: Bearer`), while MCP 8790 has no Origin/Host check and no auth at all (C2 — Pack 3's middleware is the fix shape, but it needs a `BaseHTTPRequestHandler` port, not the FastAPI snippet; the vault is hand-rolled stdlib, not FastMCP). Corrections: C3 — Pack 4's JS snippet names the WRONG auth header (`X-Bridge-Token`; the vault accepts `X-Vault-API-Key` or Bearer). C4 — the vault has 20 tools vs the book's 5–15 ceiling (TCS has 75). C9 — spec 2026-07-28 VERIFIED real; CVE-2025-66416 DNS rebinding, CVSS 8.1, fixed in SDK 1.23.0; the vault pins 2024-11-05. C10 — `start_new_session` + `os.killpg()` zombie-free subprocess pattern is new ground everywhere. C6 — the book's retry budget (3–5) contradicts Glenn's rule (2); Glenn's wins. The 22-row decoder is NOT a strict superset of set #21's 15-row decoder (5 rows dropped) — keep both. Decisions: D2 vault MCP 8790 guard; D3 bridge-client auth header; D4 tool consolidation (20 vs 5–15); D5 protocol version 2026-07-28 migration; D7 killpg adoption.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/mcp-tool-bridges-multiagent-master-handbook-notes.md` on Phoenix's side.
