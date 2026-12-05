@@ -41,9 +41,6 @@ if str(ROOT) not in sys.path:
 
 from studio_service.foundry_config import FoundryConfig
 
-DAW_HOST = os.environ.get("TCS_DAW_HOST", "127.0.0.1")
-DAW_PORT = int(os.environ.get("TCS_DAW_PORT", "9450"))
-
 # Max bytes read from a TCS REST render response (m21/P32): an
 # unbounded read lets a hostile DAW exhaust memory. 128 MiB is far
 # above any real render (10 min of 44.1 kHz mono 16-bit is ~50 MiB).
@@ -124,8 +121,18 @@ def _json_rpc_stdio(cmd: list[str], cwd: str, method: str, params: dict | None =
     raise RuntimeError("No matching JSON-RPC response from TCS MCP stdio server")
 
 
-def _daw_rpc(method: str, params: dict | None = None, timeout: int = 30) -> dict | None:
+def _daw_rpc(
+    method: str,
+    params: dict | None = None,
+    timeout: int = 30,
+    cfg: FoundryConfig | None = None,
+) -> dict | None:
     """Call the DAW's native newline-delimited JSON-RPC IPC directly.
+
+    The DAW address comes from ``cfg`` (M44) — the old import-time
+    ``DAW_HOST``/``DAW_PORT`` globals are gone, so a caller can
+    redirect the DAW by passing a config instead of mutating the
+    env before import. With no cfg the default config is used.
 
     The deadline is wall-clock (M22): ``time.monotonic() + timeout``,
     with each ``recv`` limited to the time remaining — never a chunk
@@ -136,9 +143,10 @@ def _daw_rpc(method: str, params: dict | None = None, timeout: int = 30) -> dict
     chunks. A black-holing peer is now abandoned after ~``timeout``
     seconds, whatever it does.
     """
+    c = cfg or FoundryConfig()
     payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
     try:
-        with socket.create_connection((DAW_HOST, DAW_PORT), timeout=max(1, min(4, timeout))) as sock:
+        with socket.create_connection((c.tcs_daw_host, c.tcs_daw_port), timeout=max(1, min(4, timeout))) as sock:
             sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
             deadline = time.monotonic() + timeout
             buffer = b""
@@ -392,6 +400,7 @@ def try_tcs_ipc_audio(
                 "import_first_to_track": -1,
             },
             timeout=40,
+            cfg=cfg,
         )
     elif category == "bgm":
         # bgm.generate arranges the loop in the DAW session; the
@@ -399,7 +408,7 @@ def try_tcs_ipc_audio(
         # arrangement result, so a failed generate silently exported
         # whatever stale arrangement was in the session (M24): gate
         # on it — no arrangement, no export.
-        arranged = _daw_rpc("bgm.generate", {"genre": "cinematic tactical", "key": "Am", "energy": 4, "bars": 8, "seed": seed}, timeout=40)
+        arranged = _daw_rpc("bgm.generate", {"genre": "cinematic tactical", "key": "Am", "energy": 4, "bars": 8, "seed": seed}, timeout=40, cfg=cfg)
         if arranged is None:
             return None
         method = "audio.export_seamless_loop"
@@ -413,6 +422,7 @@ def try_tcs_ipc_audio(
                 "target_lufs": target_lufs,
             },
             timeout=40,
+            cfg=cfg,
         )
     else:
         # No IPC method exists for this category (stem/loop/adaptive/
@@ -530,7 +540,7 @@ def tcs_generate_pack(
     cfg: FoundryConfig | None = None,
 ) -> dict | None:
     """Ask TCS to export its Godot audio pack over native IPC."""
-    result = _daw_rpc("game.export_godot_pack", {"output_dir": str(output_dir), "include_manifest": True, "bpm": bpm}, timeout=40)
+    result = _daw_rpc("game.export_godot_pack", {"output_dir": str(output_dir), "include_manifest": True, "bpm": bpm}, timeout=40, cfg=cfg)
     if result is None:
         return None
     found: list[Path] = []
@@ -550,7 +560,7 @@ def probe_tcs(cfg: FoundryConfig | None = None) -> dict:
     except Exception:
         pass
 
-    ipc_online = _daw_rpc("daw.get_state", {}, timeout=3) is not None
+    ipc_online = _daw_rpc("daw.get_state", {}, timeout=3, cfg=c) is not None
 
     rest_online = False
     try:
@@ -565,8 +575,9 @@ def probe_tcs(cfg: FoundryConfig | None = None) -> dict:
         # below carry the liveness, not the status.
         "status": "ok",
         "tcs_repo_dir": c.tcs_repo_dir,
-        "tcs_repo_exists": Path(c.tcs_repo_dir).exists(),
-        "tcs_daw_ipc": f"{DAW_HOST}:{DAW_PORT}",
+        # Guard the empty string: Path("").exists() is True.
+        "tcs_repo_exists": bool(c.tcs_repo_dir) and Path(c.tcs_repo_dir).exists(),
+        "tcs_daw_ipc": f"{c.tcs_daw_host}:{c.tcs_daw_port}",
         "tcs_daw_ipc_online": ipc_online,
         "tcs_api_url": c.tcs_api_url,
         "tcs_rest_online": rest_online,

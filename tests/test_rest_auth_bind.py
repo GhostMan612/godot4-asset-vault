@@ -53,8 +53,6 @@ class ForgeStatusPrivacyTests(unittest.TestCase):
         self.assertNotIn("default_output", status)
         config = status["config"]
         for key in (
-            "venv_hub_dir",
-            "ollama_models_dir",
             "tcs_repo_dir",
             "ollama_url",
             "tcs_api_url",
@@ -63,8 +61,6 @@ class ForgeStatusPrivacyTests(unittest.TestCase):
         ):
             self.assertNotIn(key, config, key)
         for key in (
-            "venv_hub_dir_exists",
-            "ollama_models_dir_exists",
             "tcs_repo_dir_exists",
             "vault_api_key_set",
         ):

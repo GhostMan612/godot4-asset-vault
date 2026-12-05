@@ -60,7 +60,7 @@ def _public_config(cfg: FoundryConfig) -> dict:
     raw = asdict(cfg)
     out: dict = {}
     for key, value in raw.items():
-        if key in ("venv_hub_dir", "ollama_models_dir", "tcs_repo_dir"):
+        if key in ("tcs_repo_dir",):
             # Guard the empty string: Path("").exists() is True.
             out[f"{key}_exists"] = bool(value) and Path(value).exists()
         elif key in ("ollama_url", "tcs_api_url", "comfyui_url"):
