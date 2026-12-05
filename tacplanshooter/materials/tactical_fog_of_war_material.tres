@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" load_steps=3 format=3]
+
+[ext_resource type="Shader" path="../shaders/tactical_fog_of_war.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="../textures/fog_noise_256.png" id="2_noise"]
+
+[resource]
+shader = ExtResource("1_shader")
+shader_parameter/noise_tex = ExtResource("2_noise")

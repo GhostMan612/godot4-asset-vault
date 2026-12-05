@@ -1,7 +1,7 @@
 {
   "vault": "godot4-asset-vault",
   "target_engine": "Godot 4.0+ (gl_compatibility / OpenGL ES 3.0, msaa_2d=0)",
-  "asset_count": 67,
+  "asset_count": 71,
   "assets": [
     {
       "path": "tacplanshooter/tilesets/penthouse_floors_tileset.png",
@@ -313,6 +313,26 @@
       "path": "tacplanshooter/shaders/tactical_selection_pulse.gdshader",
       "category": "shader",
       "renderer": "gl_compatibility"
+    },
+    {
+      "path": "tacplanshooter/materials/tactical_fog_of_war_material.tres",
+      "category": "shader_material",
+      "shader": "tacplanshooter/shaders/tactical_fog_of_war.gdshader"
+    },
+    {
+      "path": "tacplanshooter/materials/tactical_hit_flash_material.tres",
+      "category": "shader_material",
+      "shader": "tacplanshooter/shaders/tactical_hit_flash.gdshader"
+    },
+    {
+      "path": "tacplanshooter/materials/tactical_blueprint_grid_material.tres",
+      "category": "shader_material",
+      "shader": "tacplanshooter/shaders/tactical_blueprint_grid.gdshader"
+    },
+    {
+      "path": "tacplanshooter/materials/tactical_selection_pulse_material.tres",
+      "category": "shader_material",
+      "shader": "tacplanshooter/shaders/tactical_selection_pulse.gdshader"
     },
     {
       "path": "tacplanshooter/audio/sfx/ui_click_tactical.wav",
