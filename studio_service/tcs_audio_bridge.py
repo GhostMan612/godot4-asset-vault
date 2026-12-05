@@ -49,7 +49,9 @@ DAW_PORT = int(os.environ.get("TCS_DAW_PORT", "9450"))
 # above any real render (10 min of 44.1 kHz mono 16-bit is ~50 MiB).
 MAX_TCS_REST_BYTES = 128 * 1024 * 1024
 
-# Correct TCS MCP tool names (from mcp/daw_mcp_server.py).
+# Correct TCS MCP tool names (from mcp/daw_mcp_server.py). This is the
+# category registry: request_tcs_audio rejects any category not in
+# this map (M24) instead of routing it to an arbitrary first tool.
 MCP_TOOL_FOR_CATEGORY = {
     "sfx": "forge_game_sfx_batch",
     "ui": "forge_ui_sound_bank",
@@ -59,15 +61,6 @@ MCP_TOOL_FOR_CATEGORY = {
     "adaptive": "export_adaptive_bgm_stems",
     "pack": "export_godot_audio_pack",
 }
-
-# Legacy candidates kept so older TCS builds can still be discovered.
-AUDIO_TOOL_CANDIDATES = tuple(MCP_TOOL_FOR_CATEGORY.values()) + (
-    "generate_audio",
-    "render_audio",
-    "generate_bgm",
-    "generate_sfx",
-    "synthesize_audio",
-)
 
 AUDIO_SUFFIXES = (".wav", ".aiff", ".aif", ".flac", ".ogg")
 SFX_CATEGORIES = {
@@ -250,22 +243,6 @@ def _copy_generated_wav(result: dict, output_path: Path) -> bool:
     return False
 
 
-def _discover_mcp_tool(mcp_url: str, preferred_tool: str) -> str:
-    if preferred_tool:
-        return preferred_tool
-    try:
-        listed = _json_rpc_http(mcp_url, "tools/list", {}, req_id=1, timeout=4)
-        names = [t.get("name", "") for t in listed.get("result", {}).get("tools", []) if isinstance(t, dict)]
-        for candidate in AUDIO_TOOL_CANDIDATES:
-            if candidate in names:
-                return candidate
-        if names:
-            return names[0]
-    except Exception:
-        pass
-    return AUDIO_TOOL_CANDIDATES[0]
-
-
 def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float, output_path: Path, target_lufs: float, kind: str | None = None) -> dict:
     seed = _seed_from(prompt)
     if tool_name == "forge_game_sfx_batch":
@@ -315,7 +292,10 @@ def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float
         return {"output_path": str(output_path.parent), "include_manifest": True, "bpm": 120.0}
     if tool_name == "forge_ui_sound_bank":
         return {"seed": seed}
-    return {"prompt": prompt, "category": category, "duration_sec": float(duration_s)}
+    # Unknown tool names are a bug, not a fallback (M24): silently
+    # sending a generic argument shape to a tool that does not expect
+    # it produces wrong audio under a right-looking name.
+    raise ValueError(f"unknown TCS MCP tool: {tool_name!r}")
 
 
 def try_tcs_mcp_audio(
@@ -330,11 +310,20 @@ def try_tcs_mcp_audio(
     c = cfg or FoundryConfig()
     mcp_url = os.environ.get("TCS_MCP_URL", f"{c.tcs_api_url.rstrip('/')}/mcp").strip()
     mcp_cmd = os.environ.get("TCS_MCP_CMD", "").strip()
-    preferred_tool = os.environ.get("TCS_MCP_TOOL", "").strip() or MCP_TOOL_FOR_CATEGORY.get(category, "forge_game_sfx_batch")
+    # The tool is the exact mapped name for the category (or an
+    # explicit TCS_MCP_TOOL operator override). There is no discovery
+    # fallback: the old _discover_mcp_tool returned the first tool the
+    # server happened to list (or a legacy candidate) when the mapped
+    # tool was absent, so an unknown category silently became a
+    # different tool's audio (M24). Unknown categories return None
+    # here; request_tcs_audio rejects them loudly.
+    preferred_tool = os.environ.get("TCS_MCP_TOOL", "").strip() or MCP_TOOL_FOR_CATEGORY.get(category)
+    if not preferred_tool:
+        return None
 
     if mcp_url:
         try:
-            tool_name = _discover_mcp_tool(mcp_url, preferred_tool)
+            tool_name = preferred_tool
             rpc = _json_rpc_http(
                 mcp_url,
                 "tools/call",
@@ -405,7 +394,14 @@ def try_tcs_ipc_audio(
             timeout=40,
         )
     elif category == "bgm":
-        _daw_rpc("bgm.generate", {"genre": "cinematic tactical", "key": "Am", "energy": 4, "bars": 8, "seed": seed}, timeout=40)
+        # bgm.generate arranges the loop in the DAW session; the
+        # export below renders it. The old code discarded the
+        # arrangement result, so a failed generate silently exported
+        # whatever stale arrangement was in the session (M24): gate
+        # on it — no arrangement, no export.
+        arranged = _daw_rpc("bgm.generate", {"genre": "cinematic tactical", "key": "Am", "energy": 4, "bars": 8, "seed": seed}, timeout=40)
+        if arranged is None:
+            return None
         method = "audio.export_seamless_loop"
         result = _daw_rpc(
             method,
@@ -419,21 +415,11 @@ def try_tcs_ipc_audio(
             timeout=40,
         )
     else:
-        method = "game.forge_sfx_batch"
-        result = _daw_rpc(
-            method,
-            {
-                "category": "ambience_room",
-                "count": 1,
-                "seed": seed,
-                "output_dir": str(output_path.parent),
-                "prefix": _slug(prompt),
-                "duration_sec": float(duration_s),
-                "peak_db": -1.0,
-                "import_first_to_track": -1,
-            },
-            timeout=40,
-        )
+        # No IPC method exists for this category (stem/loop/adaptive/
+        # pack go over MCP or REST): return None instead of routing
+        # it to the SFX batch as ambience, which produced wrong audio
+        # under a right-looking name (M24).
+        return None
     if result is None:
         return None
     if _copy_generated_wav(result, output_path) or _extract_audio_payload(result, output_path):
@@ -515,11 +501,18 @@ def request_tcs_audio(
 ) -> dict | None:
     """Try the TCS transports in order, threading the SFX ``kind`` through.
 
-    ``category`` is the audio family ("sfx"/"ui"/"bgm") used for tool and
-    method selection; ``kind`` is the SFX kind ("tap"/"swipe"/...) that
-    selects the entry in SFX_CATEGORIES. Callers that have no kind pass
-    ``None`` and the old fallback (family literal -> "ui_click") applies.
+    ``category`` is the audio family used for tool and method
+    selection; it must be a key of MCP_TOOL_FOR_CATEGORY — an unknown
+    category raises ValueError (M24) instead of being silently routed
+    to the SFX batch. ``kind`` is the SFX kind ("tap"/"swipe"/...)
+    that selects the entry in SFX_CATEGORIES; callers with no kind
+    get the documented "ui_click" default.
     """
+    if category not in MCP_TOOL_FOR_CATEGORY:
+        raise ValueError(
+            f"unknown TCS audio category: {category!r}; "
+            f"expected one of {sorted(MCP_TOOL_FOR_CATEGORY)}"
+        )
     for attempt in (
         lambda: try_tcs_ipc_audio(prompt, category, duration_s, output_path, target_lufs, cfg, kind=kind),
         lambda: try_tcs_mcp_audio(prompt, category, duration_s, output_path, target_lufs, cfg, kind=kind),
