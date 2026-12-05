@@ -2795,10 +2795,10 @@
     },
     {
       "path": "vendor/cc0_topdown/dungeon/game/world_dungeon.tscn",
-      "bytes": 9683,
+      "bytes": 10223,
       "dimensions": null,
       "rgba": false,
-      "sha256": "b94dd8f6ce05bd68a78806f6b6963e8c3163ba4a2262b5b7441fc3ae30710dbc",
+      "sha256": "e1d7d711fa04029bc2158db5c32f9016f3710934437d77720857e69ee59d29e2",
       "provenance": "CC0"
     },
     {
@@ -2814,10 +2814,10 @@
     },
     {
       "path": "vendor/cc0_topdown/dungeon/game/art/dungeon_tiles.tres",
-      "bytes": 3369,
+      "bytes": 3801,
       "dimensions": null,
       "rgba": false,
-      "sha256": "f42c132d66a80d305b18bae7f9ef75d89cc46e418ba9db9cfba3312d77207216",
+      "sha256": "d1d7b54f30341d66c6555c51d2f40944dfa89d1b2cf07854818cf5faca9199ac",
       "provenance": "CC0"
     },
     {
@@ -2943,10 +2943,10 @@
     },
     {
       "path": "vendor/cc0_topdown/dungeon/game/art/goblin_frames.tres",
-      "bytes": 1307,
+      "bytes": 1523,
       "dimensions": null,
       "rgba": false,
-      "sha256": "f64785518d7f71767b0d8c9471c15194aa08b8541fbefc9517a2178e2190edec",
+      "sha256": "a422a2614bcedc9cb6da0eb151095175dd3a9f1e72f4a72b20242224b27b3fb1",
       "provenance": "CC0"
     },
     {
@@ -3039,10 +3039,10 @@
     },
     {
       "path": "vendor/cc0_topdown/dungeon/game/art/healer_frames.tres",
-      "bytes": 722,
+      "bytes": 830,
       "dimensions": null,
       "rgba": false,
-      "sha256": "d34bfb1bf8f5ce8413f64b1e9f63a40cf6f3a9bdb4f9837817f8b94e5ffee53e",
+      "sha256": "11f842b64583be88a2914e448d7a77f0d603113e02724cf66f0f9dd40fe0b817",
       "provenance": "CC0"
     },
     {
@@ -3135,18 +3135,18 @@
     },
     {
       "path": "vendor/cc0_topdown/dungeon/game/art/player_frames.tres",
-      "bytes": 1323,
+      "bytes": 1539,
       "dimensions": null,
       "rgba": false,
-      "sha256": "aaf9edc3d17514e84b133117a5b821935d30babe78e4646468d3c785c540e9c5",
+      "sha256": "f27a48a3b46de03618800c0d2ced4a17356666a6519a14b42a2b19104a5b94f3",
       "provenance": "CC0"
     },
     {
       "path": "vendor/cc0_topdown/dungeon/game/art/skeleton_frames.tres",
-      "bytes": 1307,
+      "bytes": 1523,
       "dimensions": null,
       "rgba": false,
-      "sha256": "3793f6976c530ad5b6ebda9b52cd5c636c44dd7cb34817a959ce6be9768788e4",
+      "sha256": "c91ce06e769ddd86ed4918acb45c3ef54e388e96118557c7b0d6da93c9507413",
       "provenance": "CC0"
     },
     {
@@ -3525,10 +3525,10 @@
     },
     {
       "path": "vendor/cc0_topdown/dungeon/game/art/kenney/kenney_tiles.tres",
-      "bytes": 1144,
+      "bytes": 1279,
       "dimensions": null,
       "rgba": false,
-      "sha256": "5fc28176abeea643cb4dfef4b277b818eb6d3af90aed99167cdb184210e921a8",
+      "sha256": "c1e032f7d350327d0b9bcfcffdc0a79e995f727bec31e33eb007d8aeecc883c4",
       "provenance": "CC0"
     },
     {
