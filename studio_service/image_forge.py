@@ -690,6 +690,106 @@ def forge_backgrounds(
     return {"status": "ok", "output_dir": str(out_dir), "backgrounds": records}
 
 
+def _splash_scene_text() -> str:
+    """Loadable splash scene for a forged splash pack.
+
+    A full-rect TextureRect showing splash_phone.png with
+    STRETCH_KEEP_ASPECT_COVERED (stretch_mode 5): the art covers any
+    phone/tablet aspect without letterboxing or distortion. The path is
+    relative to the scene file, which ships in the same directory as the
+    PNGs. No uid: Godot assigns one on import, so two packs never clash.
+    No script is attached — the consuming project wires the advance (see
+    the SceneTransition template below).
+    """
+    return """[gd_resource type="PackedScene" load_steps=2 format=3]
+
+[ext_resource type="Texture2D" path="splash_phone.png" id="1_splash"]
+
+[node name="Splash" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Art" type="TextureRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+texture = ExtResource("1_splash")
+expand_mode = 1
+stretch_mode = 5
+"""
+
+
+def _scene_transition_script() -> str:
+    """SceneTransition autoload template.
+
+    Register it as an autoload named "SceneTransition" in Project
+    Settings, then call SceneTransition.change_scene("res://...") from
+    the splash (or anywhere). The next scene loads on a background
+    thread via ResourceLoader.load_threaded_request, so the splash stays
+    responsive while the heavy scene streams in, and the swap happens
+    only once the load reports THREAD_LOAD_LOADED.
+    """
+    return """# SceneTransition - autoload template emitted by forge_splash_screens.
+# Register this file as an autoload named "SceneTransition", then call
+# SceneTransition.change_scene("res://path/to/next.tscn"). The next
+# scene loads on a background thread; the swap happens on load.
+extends Node
+
+signal scene_loaded(path: String)
+
+var _loading_path := ""
+var _progress: Array = []
+
+
+func change_scene(path: String) -> void:
+\tif _loading_path != "":
+\t\tpush_warning("SceneTransition: already loading %s" % _loading_path)
+\t\treturn
+\t_loading_path = path
+\t_progress = []
+\tvar err := ResourceLoader.load_threaded_request(path)
+\tif err != OK:
+\t\tpush_error("SceneTransition: load_threaded_request failed for %s (%s)" % [path, err])
+\t\t_loading_path = ""
+\t\treturn
+\tset_process(true)
+
+
+func _ready() -> void:
+\tset_process(false)
+
+
+func _process(_delta: float) -> void:
+\tif _loading_path == "":
+\t\treturn
+\tvar status := ResourceLoader.load_threaded_get_status(_loading_path, _progress)
+\tmatch status:
+\t\tResourceLoader.THREAD_LOAD_LOADED:
+\t\t\tvar path := _loading_path
+\t\t\tvar packed := ResourceLoader.load_threaded_get(path)
+\t\t\t_loading_path = ""
+\t\t\tset_process(false)
+\t\t\tif packed is PackedScene:
+\t\t\t\tget_tree().change_scene_to_packed(packed)
+\t\t\t\tscene_loaded.emit(path)
+\t\t\telse:
+\t\t\t\tpush_error("SceneTransition: %s is not a PackedScene" % path)
+\t\tResourceLoader.THREAD_LOAD_FAILED:
+\t\t\tpush_error("SceneTransition: threaded load failed for %s" % _loading_path)
+\t\t\t_loading_path = ""
+\t\t\tset_process(false)
+\t\tResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+\t\t\tpush_error("SceneTransition: invalid resource %s" % _loading_path)
+\t\t\t_loading_path = ""
+\t\t\tset_process(false)
+\t\t_:
+\t\t\tpass
+"""
+
+
 def forge_splash_screens(
     brief: str,
     output_root: str | Path | None = None,
@@ -722,6 +822,17 @@ def forge_splash_screens(
             cfg=c,
         )
         records.append({"name": spec["name"], **gen})
+    # M15: the pack is not loadable as a splash without a scene — emit a
+    # splash scene (TextureRect, KEEP_ASPECT_COVERED) plus the
+    # SceneTransition autoload template that advances past it with a
+    # threaded load. Records carry "source": "forge" because
+    # forge_pipeline's manifest comprehension reads s["source"].
+    scene_path = out_dir / "splash_scene.tscn"
+    scene_path.write_text(_splash_scene_text(), encoding="utf-8")
+    records.append({"name": "splash_scene", "source": "forge", "path": str(scene_path), "sha256": sha256_of(scene_path)})
+    trans_path = out_dir / "scene_transition.gd"
+    trans_path.write_text(_scene_transition_script(), encoding="utf-8")
+    records.append({"name": "scene_transition", "source": "forge", "path": str(trans_path), "sha256": sha256_of(trans_path)})
     (out_dir / "pack_manifest.json").write_text(
         json.dumps({"status": "ok", "splash": records}, indent=2) + "\n", encoding="utf-8"
     )
@@ -878,7 +989,8 @@ def run_self_test() -> dict:
         bg = forge_backgrounds("self test", output_root=tmp, backend="procedural", seed=7)
         assert len(bg["backgrounds"]) == 4
         sp = forge_splash_screens("self test", output_root=tmp, backend="procedural", seed=7)
-        assert len(sp["splash"]) == 4
+        assert len(sp["splash"]) >= 4
+        assert {r["name"] for r in sp["splash"]} >= {"splash_scene", "scene_transition"}
         ui = forge_ui_kit("self test", output_root=tmp, backend="procedural", seed=7)
         assert len(ui["ui"]) >= 4
     return {
