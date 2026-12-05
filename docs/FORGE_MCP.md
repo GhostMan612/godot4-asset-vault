@@ -164,17 +164,24 @@ LLM calls (planning, palette, emblem SVG) time out at 60 s for CPU inference.
 
 ## 5. Toxic Creationz Studio audio
 
-The bridge uses the **real TCS tool names and argument shapes**:
+The bridge uses the **real TCS tool names and argument shapes**. Every row
+below is a path the forge actually calls (M24) — no aspirational rows:
 
 | Purpose | TCS MCP tool | DAW IPC method |
 | --- | --- | --- |
-| Game SFX batch | `forge_game_sfx_batch` | `game.forge_sfx_batch` |
-| UI sound bank | `forge_ui_sound_bank` | `sfx.render_ui_bank` |
-| BGM arrangement | `generate_bgm_arrangement` | `bgm.generate` |
-| Seamless loop | `export_seamless_game_loop` | `audio.export_seamless_loop` |
-| Adaptive stems | `export_adaptive_bgm_stems` | `game.export_adaptive_stems` |
+| Game SFX batch (incl. all UI kinds) | `forge_game_sfx_batch` | `game.forge_sfx_batch` |
+| BGM arrangement + seamless loop | `generate_bgm_arrangement` | `bgm.generate`, then `audio.export_seamless_loop` |
 | Godot audio pack | `export_godot_audio_pack` | `game.export_godot_pack` |
-| AI stem | `generate_ai_audio_stem` | out-of-process worker |
+
+TCS exposes additional tools the forge does **not** call — `forge_ui_sound_bank`,
+`export_seamless_game_loop`, `export_adaptive_bgm_stems`, `generate_ai_audio_stem`.
+The bridge can address them by category over MCP (`request_tcs_audio` accepts
+the `ui`/`loop`/`adaptive`/`stem` categories), but the forge's synth functions
+only ever request `sfx` and `bgm`: UI kinds go through `forge_game_sfx_batch`,
+and BGM looping goes through the `bgm.generate` + `audio.export_seamless_loop`
+path above. Two claims the old table made are false and are removed here: there
+is no `sfx.render_ui_bank` IPC method anywhere, and there is no out-of-process
+worker for AI stems in this repo — that was unverified.
 
 Transport order: **direct DAW IPC (`127.0.0.1:9450`) -> MCP HTTP -> MCP stdio ->
 REST -> NumPy LUFS fallback**. The direct IPC path needs no `fastmcp` install —
