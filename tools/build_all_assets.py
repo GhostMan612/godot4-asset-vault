@@ -8,9 +8,10 @@
 Scope (exactly what the committed manifest covers, nothing more):
 
 - ``themes/`` — the five theme atlas PNGs (25 files). Provenance is read
-  from each theme's ``theme_meta.json`` (currently ``CC0_CURATED`` for all
-  five); a theme with no readable provenance is labelled ``UNVERIFIED``,
-  never guessed. Per-file theme provenance is owned by P16.
+  per file from each theme's ``theme_meta.json`` ``files`` map (P16):
+  floor atlases are ``CC0_CURATED``, wall/props atlases are
+  ``ORIGINAL_PROCEDURAL``. A file with no readable provenance is labelled
+  ``UNVERIFIED``, never guessed.
 - ``vendor/cc0_topdown/`` — the vendored CC0 top-down packs (327 files).
   Provenance is ``CC0``, as recorded by the packs themselves:
   ``vendor/cc0_topdown/dungeon/ASSETS-MANIFEST.md`` (0x72 DungeonTileset II
@@ -91,23 +92,38 @@ def image_info(path: Path) -> tuple:
         return None, False
 
 
-def theme_provenance(theme_dir: Path, cache: dict) -> str:
-    """Provenance recorded in a theme's theme_meta.json, else UNVERIFIED."""
+def theme_file_provenance(theme_dir: Path, filename: str, cache: dict) -> str:
+    """Per-file provenance from a theme's theme_meta.json ``files`` map (P16).
+
+    Falls back to the old whole-theme ``provenance`` key if a meta file
+    still uses it; anything unreadable or unlabeled is UNVERIFIED.
+    """
     if theme_dir not in cache:
-        provenance = None
+        files: dict = {}
+        legacy = None
         try:
             meta = json.loads((theme_dir / "theme_meta.json").read_text(encoding="utf-8"))
-            provenance = meta.get("provenance")
+            if isinstance(meta.get("files"), dict):
+                files = meta["files"]
+            legacy = meta.get("provenance")
         except (OSError, ValueError):
-            provenance = None
-        cache[theme_dir] = provenance if isinstance(provenance, str) and provenance else UNKNOWN_PROVENANCE
-    return cache[theme_dir]
+            files, legacy = {}, None
+        cache[theme_dir] = (files, legacy)
+    files, legacy = cache[theme_dir]
+    entry = files.get(filename)
+    if isinstance(entry, dict):
+        provenance = entry.get("provenance")
+        if isinstance(provenance, str) and provenance:
+            return provenance
+    if isinstance(legacy, str) and legacy:
+        return legacy
+    return UNKNOWN_PROVENANCE
 
 
 def provenance_for(path: Path, cache: dict) -> str:
     rel = path.relative_to(ROOT)
     if rel.parts[0] == "themes" and len(rel.parts) >= 3:
-        return theme_provenance(ROOT / "themes" / rel.parts[1], cache)
+        return theme_file_provenance(ROOT / "themes" / rel.parts[1], rel.name, cache)
     if rel.parts[0] == "vendor":
         return VENDOR_PROVENANCE
     return UNKNOWN_PROVENANCE

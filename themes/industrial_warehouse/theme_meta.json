@@ -14,10 +14,37 @@
     0.05,
     0.16
   ],
-  "provenance": "CC0_CURATED",
-  "credit": "sparklinlabs/superpowers-asset-packs (CC0 1.0)",
-  "upstream_urls": [
-    "https://github.com/sparklinlabs/superpowers-asset-packs",
-    "https://github.com/seloc0des/godot-dungeon-starter"
-  ]
+  "files": {
+    "floor_atlas.png": {
+      "provenance": "CC0_CURATED",
+      "credit": "sparklinlabs/superpowers-asset-packs (CC0 1.0)",
+      "upstream_url": "https://github.com/sparklinlabs/superpowers-asset-packs",
+      "sources": [
+        "vendor/cc0_topdown/superpowers/space-shooter/backgrounds/5.png",
+        "vendor/cc0_topdown/superpowers/space-shooter/backgrounds/black-hole.png",
+        "vendor/cc0_topdown/superpowers/space-shooter/backgrounds/planet-1.png",
+        "vendor/cc0_topdown/superpowers/space-shooter/backgrounds/stars.png"
+      ]
+    },
+    "floor_atlas_n.png": {
+      "provenance": "CC0_CURATED",
+      "credit": "sparklinlabs/superpowers-asset-packs (CC0 1.0)",
+      "upstream_url": "https://github.com/sparklinlabs/superpowers-asset-packs",
+      "derived_from": "floor_atlas.png",
+      "generator": "tools/pack_cc0_themes.py (normal_from_albedo)"
+    },
+    "wall_atlas.png": {
+      "provenance": "ORIGINAL_PROCEDURAL",
+      "generator": "tools/build_theme_packs.py"
+    },
+    "wall_atlas_n.png": {
+      "provenance": "ORIGINAL_PROCEDURAL",
+      "generator": "tools/build_theme_packs.py",
+      "derived_from": "wall_atlas.png"
+    },
+    "props_atlas.png": {
+      "provenance": "ORIGINAL_PROCEDURAL",
+      "generator": "tools/build_theme_packs.py"
+    }
+  }
 }
