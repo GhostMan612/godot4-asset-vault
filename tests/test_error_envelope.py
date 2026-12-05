@@ -149,9 +149,38 @@ class McpIsErrorTests(unittest.TestCase):
         finally:
             shutil.rmtree(out_dir, ignore_errors=True)
 
-    def test_backend_unavailable_is_an_error(self):
-        with mock.patch.dict(os.environ, {"IMAGE_BACKEND": ""}):
-            res = self._call("generate_sheet_image", {})
+    def test_sheet_image_procedural_without_backend(self):
+        # M43: with nothing configured the tool succeeds procedurally
+        # instead of refusing with backend_unavailable. Auto-detect is
+        # forced off so the test is deterministic even on a machine
+        # with ComfyUI/Diffusers installed.
+        import audio_studio_tools as tools
+        from studio_service import image_forge
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(tools, "ROOT", Path(tmp)), mock.patch.dict(
+                os.environ, {"IMAGE_BACKEND": ""}
+            ), mock.patch.object(image_forge, "_backend_available", return_value=False):
+                res = self._call(
+                    "generate_sheet_image",
+                    {"prompt": "tactical emblem", "output_path": "sheet.png"},
+                )
+            payload = json.loads(res["result"]["content"][0]["text"])
+            self.assertFalse(res["result"]["isError"])
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["source"], "procedural")
+            self.assertTrue((Path(tmp) / "sheet.png").is_file())
+
+    def test_tts_backend_unavailable_is_an_error(self):
+        # backend_unavailable is still an MCP error — now exercised via
+        # tts_synthesize, since generate_sheet_image no longer refuses.
+        # patch.dict restores os.environ afterwards, so the pop of
+        # TTS_COMMAND below does not leak into other tests.
+        with mock.patch.dict(os.environ, {}), mock.patch.object(
+            shutil, "which", return_value=None
+        ):
+            os.environ.pop("TTS_COMMAND", None)
+            res = self._call("tts_synthesize", {"text": "hi", "out_path": "x.wav"})
         self.assertTrue(res["result"]["isError"])
         payload = json.loads(res["result"]["content"][0]["text"])
         self.assertEqual(payload["status"], "backend_unavailable")

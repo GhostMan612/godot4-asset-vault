@@ -578,35 +578,31 @@ def foundry_bgm(arguments: dict) -> dict:
 
 
 def generate_sheet_image(arguments: dict) -> dict:
-    backend_env = os.environ.get("IMAGE_BACKEND", "").strip().lower()
-    if backend_env not in ("comfyui", "diffusers"):
-        return {
-            "status": "backend_unavailable",
-            "reason": "IMAGE_BACKEND is not set to comfyui or diffusers",
-            "hint": "Set IMAGE_BACKEND=comfyui (COMFYUI_URL/COMFYUI_CHECKPOINT) "
-            "or IMAGE_BACKEND=diffusers (LOCAL_DIFFUSERS_MODEL)",
-        }
-    module_path = ROOT / "tools" / "local_image_backend.py"
-    if not module_path.exists():
-        return {"status": "error", "reason": f"Missing backend module: {module_path}"}
-    spec = importlib.util.spec_from_file_location("local_image_backend", module_path)
-    backend_module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(backend_module)
+    """Generate an image sheet through the forge backend chain (M43).
 
+    The old tool refused with ``backend_unavailable`` unless
+    ``IMAGE_BACKEND`` was ``comfyui``/``diffusers`` — the ``api`` and
+    ``procedural`` backends were unreachable through this primitive,
+    and with nothing configured an MCP client got a refusal where the
+    forge would have succeeded procedurally. It now routes through
+    ``studio_service.image_forge.generate_image`` — the same chain the
+    forge uses (ComfyUI -> API -> Diffusers -> procedural): the
+    explicit ``backend`` argument wins, then the ``IMAGE_BACKEND`` env
+    knob, then auto-detect, and any backend failure degrades to the
+    procedural renderer with the reason recorded in ``source``.
+    """
     output_path = sandboxed_path(str(arguments["output_path"]), ROOT)
-    backend = str(arguments.get("backend", backend_env))
-    if backend == "auto":
-        backend = backend_env
-    return backend_module.generate_sheet_image(
+    forge = _forge_module("image_forge")
+    return forge.generate_image(
         prompt=str(arguments["prompt"]),
         output_path=output_path,
-        backend=backend,
         width=clamp_dimension(arguments.get("width", 1344), 1344),
         height=clamp_dimension(arguments.get("height", 768), 768),
-        steps=int(arguments.get("steps", 24)),
-        cfg=float(arguments.get("cfg", 6.5)),
+        backend=str(arguments.get("backend", "auto")),
         seed=arguments.get("seed"),
         chroma_key=bool(arguments.get("chroma_key", True)),
+        steps=int(arguments.get("steps", 24)),
+        cfg_guidance=float(arguments.get("cfg", 6.5)),
     )
 
 
@@ -803,14 +799,14 @@ TOOLS: dict[str, dict] = {
         "handler": pack_cues,
     },
     "generate_sheet_image": {
-        "description": "Generate an image sheet via local ComfyUI/Diffusers when IMAGE_BACKEND is configured.",
+        "description": "Generate an image sheet through the forge backend chain (ComfyUI -> API -> Diffusers -> procedural fallback); succeeds with nothing configured.",
         "input_schema": {
             "type": "object",
             "required": ["prompt", "output_path"],
             "properties": {
                 "prompt": {"type": "string"},
                 "output_path": {"type": "string"},
-                "backend": {"type": "string", "enum": ["auto", "comfyui", "diffusers"]},
+                "backend": {"type": "string", "enum": ["auto", "comfyui", "api", "diffusers", "procedural"]},
                 "width": {"type": "integer"},
                 "height": {"type": "integer"},
                 "steps": {"type": "integer"},

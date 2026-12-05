@@ -19,7 +19,7 @@ tools connect to local backends when available.
 |---|---|
 | `generate_cue_sheet` | Ollama `/api/generate`; deterministic fallback when unreachable |
 | `tts_synthesize` | `piper` on PATH, or a command set in `TTS_COMMAND` |
-| `generate_sheet_image` | Offline ComfyUI / Diffusers when `IMAGE_BACKEND` is set |
+| `generate_sheet_image` | Forge image chain: ComfyUI → API → Diffusers → procedural fallback (works with nothing configured) |
 
 ## Ollama
 
@@ -58,9 +58,14 @@ python tools/audio_studio_mcp_server.py --self-test
 
 `tools/local_image_backend.py` generates chroma-keyed sprite sheets through
 ComfyUI (stdlib HTTP) or lazy-imported Diffusers. It is exposed to MCP as
-`generate_sheet_image`, active only when `IMAGE_BACKEND=comfyui` or
-`IMAGE_BACKEND=diffusers`; without that, the tool reports
-`backend_unavailable` and no paid-API path is invoked.
+`generate_sheet_image`, which routes through the same backend chain as the
+forge (`studio_service.image_forge.generate_image`): an explicit `backend`
+argument wins, then the `IMAGE_BACKEND` env knob, then auto-detect
+(ComfyUI → API → Diffusers → procedural). With nothing configured the tool
+succeeds procedurally instead of refusing; a failed backend degrades to
+procedural with the reason recorded in the result's `source` field. No
+paid-API path is invoked unless `IMAGE_BACKEND=api` (or `backend: "api"`)
+with `IMAGE_API_URL`/`IMAGE_API_KEY` set.
 
 ```
 IMAGE_BACKEND=comfyui
