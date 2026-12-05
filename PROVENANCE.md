@@ -11,7 +11,7 @@ artist-drawn CC0 sources via `tools/pack_cc0_themes.py`:
   (`game/art/`, 0x72 DungeonTileset II), CC0.
 
 Normal maps are generated locally from the CC0 albedo via Sobel gradients. Other vault
-content is ORIGINAL_PROCEDURAL or CC0/MIT as recorded in `manifest.json` and
+content is ORIGINAL_PROCEDURAL or CC0/MIT as recorded in `ASSET_MANIFEST.json` and
 `THIRD_PARTY_LICENSES.md`. No unclear-license art is redistributed.
 
 ## Vendored SELODEV Dungeon Starter — vault divergence (P14)
