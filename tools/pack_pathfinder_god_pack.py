@@ -139,7 +139,12 @@ def extract_ui_components(raw_path: Path) -> list[str]:
         if tb is None:
             continue
         piece = piece.crop(tb)
-        fname = f"hud_piece_{idx:02d}.png"
+        # M17: the pieces are named eldritch_hud_piece_XX.png, matching
+        # pack_manifest.json and showcase/vault_expansion_showcase.gd.
+        # The 27 Nov 2026 refresh renamed them from hud_piece_XX.png but
+        # the packer was never updated, so it kept emitting the stale
+        # names alongside the renamed set. Do not reintroduce hud_piece_.
+        fname = f"eldritch_hud_piece_{idx:02d}.png"
         piece.save(UI_DIR / fname)
         written.append(f"ui/{fname}")
         print(f"UI: {fname} -> {piece.width}x{piece.height}")
