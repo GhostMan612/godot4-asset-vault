@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from studio_service.foundry_config import FoundryConfig
+from studio_service.loudness import apply_k_weighted_lufs_norm
 from studio_service.path_sandbox import (
     clamp_bgm_duration,
     clamp_dimension,
@@ -340,28 +341,6 @@ def render_button_sheet(accent: tuple[int, int, int], secondary: tuple[int, int,
         )
         sheet.alpha_composite(tile, (col * btn_w, row * btn_h))
     return sheet
-
-
-def apply_k_weighted_lufs_norm(samples: np.ndarray, sample_rate: int, target_lufs: float = -16.0) -> np.ndarray:
-    x = samples.astype(np.float64)
-    rc_hp = 1.0 / (2.0 * math.pi * 38.0)
-    dt = 1.0 / sample_rate
-    alpha_hp = rc_hp / (rc_hp + dt)
-    hp = np.empty_like(x)
-    hp[0] = x[0]
-    for i in range(1, len(x)):
-        hp[i] = alpha_hp * (hp[i - 1] + x[i] - x[i - 1])
-
-    rms = float(np.sqrt(np.mean(hp ** 2) + 1e-12))
-    current_lufs = -0.691 + 20.0 * math.log10(max(rms, 1e-9))
-    gain_db = target_lufs - current_lufs
-    scaled = x * (10.0 ** (gain_db / 20.0))
-
-    peak = float(np.max(np.abs(scaled)) + 1e-12)
-    ceiling = 10.0 ** (-1.0 / 20.0)
-    if peak > ceiling:
-        scaled = scaled * (ceiling / peak)
-    return np.clip(scaled, -1.0, 1.0)
 
 
 def write_wav_mono(path: Path, samples: np.ndarray, sample_rate: int = 44100, target_lufs: float = -16.0) -> None:

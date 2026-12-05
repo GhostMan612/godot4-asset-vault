@@ -74,10 +74,11 @@ def linear_to_db(value: float) -> float:
 
 def process_cue(audio: np.ndarray, rate: int, target_peak_db: float, fade_ms: int, loop: bool) -> np.ndarray:
     out = np.array(audio, dtype=np.float32, copy=True)
-    peak = float(np.max(np.abs(out))) if out.size else 0.0
-    if peak > 0.0:
-        out *= db_to_linear(target_peak_db) / peak
-
+    # m30: fade BEFORE normalizing. The old order normalized to the
+    # target peak and then faded, so attack-transient cues whose peak
+    # sits in the faded region landed below target (click -3.63 vs
+    # -3.0, error -4.54). Fading first means the normalize step sees
+    # the final shape and the peak target is actually met.
     if not loop and fade_ms > 0:
         frames = int(rate * fade_ms / 1000.0)
         frames = min(frames, max(1, len(out) // 2))
@@ -88,6 +89,10 @@ def process_cue(audio: np.ndarray, rate: int, target_peak_db: float, fade_ms: in
         else:
             out[:frames, :] *= ramp[:, None]
             out[-frames:, :] *= ramp[::-1, None]
+
+    peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if peak > 0.0:
+        out *= db_to_linear(target_peak_db) / peak
     return np.clip(out, -1.0, 1.0)
 
 
