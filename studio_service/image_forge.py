@@ -40,6 +40,7 @@ if str(ROOT / "tools") not in sys.path:
 from studio_service.android_apk_bundle import (
     _ollama_chat,
     _parse_llm_json_object,
+    _truncate_brief,
     expand_brief_via_local_llm,
     hex_to_rgb,
     render_button_sheet,
@@ -131,7 +132,7 @@ def plan_assets(
             "backgrounds (2-3 names), splash (2 names), ui (2 names). "
             "Slug-style names, short prompts, no markdown."
         ),
-        f"App: {app_name}. Genre: {genre}. Brief: {brief}",
+        f"App: {app_name}. Genre: {genre}. Brief: {_truncate_brief(brief, c)}",
         timeout=180,
         json_mode=True,
     )

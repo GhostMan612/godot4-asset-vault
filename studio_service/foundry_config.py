@@ -17,7 +17,21 @@ class FoundryConfig:
     venv_hub_dir: str = os.environ.get("VENV_HUB_DIR", r"C:\venv-hub")
     ollama_url: str = os.environ.get("LOCAL_LLM_URL", "http://127.0.0.1:11450")
     ollama_models_dir: str = os.environ.get("OLLAMA_MODELS", r"D:\ollama\models")
-    ollama_model: str = os.environ.get("LOCAL_LLM_MODEL", "qwen2.5:3b")
+    ollama_model: str = os.environ.get("LOCAL_LLM_MODEL", "qwen3.5:4b")
+    # Ollama runtime options (M29): one place for every forge LLM call.
+    # num_ctx 4096 is the 4K context budget (handbook Pack 3 §3.3);
+    # num_predict caps a rambling small model; seed makes plans
+    # reproducible for a fixed brief. All env-overridable.
+    ollama_num_ctx: int = int(os.environ.get("OLLAMA_NUM_CTX", "4096"))
+    ollama_num_predict: int = int(os.environ.get("OLLAMA_NUM_PREDICT", "512"))
+    ollama_seed: int = int(os.environ.get("OLLAMA_SEED", "42"))
+    ollama_temperature: float = float(os.environ.get("OLLAMA_TEMPERATURE", "0.25"))
+    ollama_top_p: float = float(os.environ.get("OLLAMA_TOP_P", "0.9"))
+    ollama_keep_alive: str = os.environ.get("OLLAMA_KEEP_ALIVE", "5m")
+    # Max brief characters sent to the LLM in one prompt (M29). A brief
+    # longer than this is truncated to the budget instead of overflowing
+    # the context window and failing silently into fallback.
+    ollama_max_brief_chars: int = int(os.environ.get("OLLAMA_MAX_BRIEF_CHARS", "8000"))
     tcs_repo_dir: str = os.environ.get("TCS_REPO_DIR", r"C:\Toxic Creationz Studio")
     tcs_api_url: str = os.environ.get("TCS_API_URL", "http://127.0.0.1:8000")
     comfyui_url: str = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188")
