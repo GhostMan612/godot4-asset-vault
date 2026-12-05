@@ -25,7 +25,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from studio_service.android_apk_bundle import (
-    BUNDLES_DIR,
     generate_android_apk_package,
     slugify,
     synthesize_bgm_loop,
