@@ -28,6 +28,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import time
 import subprocess
 import sys
 import tempfile
@@ -131,22 +132,34 @@ def _json_rpc_stdio(cmd: list[str], cwd: str, method: str, params: dict | None =
 
 
 def _daw_rpc(method: str, params: dict | None = None, timeout: int = 30) -> dict | None:
-    """Call the DAW's native newline-delimited JSON-RPC IPC directly."""
+    """Call the DAW's native newline-delimited JSON-RPC IPC directly.
+
+    The deadline is wall-clock (M22): ``time.monotonic() + timeout``,
+    with each ``recv`` limited to the time remaining — never a chunk
+    count. The old code decremented a counter per chunk while each
+    recv could block up to ``timeout`` seconds, so a trickling peer
+    could hold the call for ~timeout² (≈1600 s at timeout=40) and a
+    many-small-chunks response could be truncated after ``timeout``
+    chunks. A black-holing peer is now abandoned after ~``timeout``
+    seconds, whatever it does.
+    """
     payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
     try:
-        with socket.create_connection((DAW_HOST, DAW_PORT), timeout=4) as sock:
-            sock.settimeout(timeout)
+        with socket.create_connection((DAW_HOST, DAW_PORT), timeout=max(1, min(4, timeout))) as sock:
             sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+            deadline = time.monotonic() + timeout
             buffer = b""
-            deadline = timeout
-            while deadline > 0:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                sock.settimeout(remaining)
                 chunk = sock.recv(65536)
                 if not chunk:
                     break
                 buffer += chunk
                 if b"\n" in buffer:
                     break
-                deadline -= 1
         line = buffer.split(b"\n", 1)[0].decode("utf-8")
         response = json.loads(line)
         if "error" in response:
