@@ -39,6 +39,7 @@ if str(ROOT / "tools") not in sys.path:
 
 from studio_service.android_apk_bundle import (
     _ollama_chat,
+    _parse_llm_json_object,
     expand_brief_via_local_llm,
     hex_to_rgb,
     render_button_sheet,
@@ -132,29 +133,19 @@ def plan_assets(
         ),
         f"App: {app_name}. Genre: {genre}. Brief: {brief}",
         timeout=180,
+        json_mode=True,
     )
     if not content:
         return plan
-    parsed: dict = {}
-    match = re.search(r"\{.*\}", content, flags=re.DOTALL)
-    if match:
-        try:
-            candidate = json.loads(match.group(0))
-            if isinstance(candidate, dict):
-                parsed = candidate
-        except json.JSONDecodeError:
-            pass
-    if not parsed:
-        # Small local models often emit YAML-ish `key: [...]` instead of JSON.
-        for key in ("sprites", "backgrounds", "splash", "ui"):
-            field = re.search(rf"\b{key}\s*:\s*(\[.*?\]|\{{.*?\}}|'[^']+'|\"[^\"]+\")", content, flags=re.IGNORECASE | re.DOTALL)
-            if not field:
-                continue
-            try:
-                parsed[key] = json.loads(field.group(1))
-            except json.JSONDecodeError:
-                continue
+    # Strict parse only (M28): no greedy regex, no YAML-ish per-key
+    # fallback — unparseable output keeps the deterministic plan and
+    # the failure is recorded in the plan instead of silently merging
+    # garbage or mislabelling a deterministic plan as LLM-made.
+    parsed = _parse_llm_json_object(content) or {}
+    if content and not parsed:
+        plan["llm_error"] = "json_parse_failed"
 
+    applied = False
     for key, default_key in (
         ("sprites", "sprites"),
         ("backgrounds", "backgrounds"),
@@ -184,7 +175,11 @@ def plan_assets(
             cleaned.append(entry)
         if cleaned:
             plan[key] = cleaned
-    plan["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}"
+            applied = True
+    # Only claim the LLM when it actually supplied something: a plan
+    # that fell back to every default stays deterministic_fallback.
+    if applied:
+        plan["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}"
     return plan
 
 

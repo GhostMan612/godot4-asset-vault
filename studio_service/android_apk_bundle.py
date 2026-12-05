@@ -70,8 +70,19 @@ def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
 
 
-def _ollama_chat(cfg: FoundryConfig, system_prompt: str, user_prompt: str, timeout: int = 60) -> str | None:
-    payload = {
+def _ollama_chat(
+    cfg: FoundryConfig,
+    system_prompt: str,
+    user_prompt: str,
+    timeout: int = 60,
+    json_mode: bool = False,
+) -> str | None:
+    """One Ollama chat-completions call. ``json_mode`` requests a JSON
+    object response (OpenAI-compatible ``response_format``) — callers
+    that need structured output must set it and parse with
+    :func:`_parse_llm_json_object`; never regex-scrape JSON out of
+    free text (M28)."""
+    payload: dict = {
         "model": cfg.ollama_model,
         "temperature": 0.25,
         "messages": [
@@ -79,6 +90,8 @@ def _ollama_chat(cfg: FoundryConfig, system_prompt: str, user_prompt: str, timeo
             {"role": "user", "content": user_prompt},
         ],
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     try:
         req = urllib.request.Request(
             f"{cfg.ollama_url.rstrip('/')}/v1/chat/completions",
@@ -89,6 +102,39 @@ def _ollama_chat(cfg: FoundryConfig, system_prompt: str, user_prompt: str, timeo
             data = json.loads(resp.read().decode("utf-8"))
         return str(data["choices"][0]["message"]["content"])
     except (urllib.error.URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError, OSError):
+        return None
+
+
+def _parse_llm_json_object(content: str) -> dict | None:
+    """Strictly parse one JSON object from LLM output (M28).
+
+    Accepts plain JSON, a fenced `````json`` block, or JSON with
+    leading/trailing prose (first ``{`` to last ``}``). Returns None on
+    anything else — two JSON objects, truncated output, YAML-ish text —
+    so the caller falls back to the deterministic plan AND records the
+    failure loudly instead of silently merging garbage. Never use a
+    greedy ``\\{.*\\}`` regex: it merges two objects into one invalid
+    blob and hides the failure.
+    """
+    if not content or not isinstance(content, str):
+        return None
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text, count=1)
+        text = re.sub(r"\s*```$", "", text, count=1).strip()
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
+        pass
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        parsed = json.loads(text[start : end + 1])
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
         return None
 
 
@@ -107,18 +153,19 @@ def expand_brief_via_local_llm(app_name: str, genre: str, brief: str, cfg: Found
         c,
         "Return strict JSON with keys primary, secondary, accent, highlight (6-digit hex colors), mood, and tagline (max 60 chars).",
         f"App: {app_name}. Genre: {genre}. Brief: {brief}",
+        json_mode=True,
     )
     if content:
-        match = re.search(r"\{.*\}", content, flags=re.DOTALL)
-        if match:
-            try:
-                parsed = json.loads(match.group(0))
-                for key in ("primary", "secondary", "accent", "highlight", "mood", "tagline"):
-                    if isinstance(parsed.get(key), str) and parsed[key].strip():
-                        default_palette[key] = parsed[key].strip()
-                default_palette["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}"
-            except json.JSONDecodeError:
-                pass
+        parsed = _parse_llm_json_object(content)
+        if parsed is not None:
+            for key in ("primary", "secondary", "accent", "highlight", "mood", "tagline"):
+                if isinstance(parsed.get(key), str) and parsed[key].strip():
+                    default_palette[key] = parsed[key].strip()
+            default_palette["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}"
+        else:
+            # Loud failure: the palette stays deterministic, but the
+            # manifest records that the LLM output was unusable (M28).
+            default_palette["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}:json_parse_failed"
     return default_palette
 
 
