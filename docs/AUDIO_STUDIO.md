@@ -29,7 +29,7 @@ tools connect to local backends when available.
 OLLAMA_HOST=http://127.0.0.1:11450
 ```
 
-The default model is `qwen2.5:3b`. CPU inference needs a generous timeout
+The default model is `qwen3.5:4b`. CPU inference needs a generous timeout
 (180 s in the tool). LLM cue output is sanitized: bus aliases are mapped to
 `SFX`/`VOX`/`Music`/`Ambience`, peak is clamped to `-12..-1 dBFS`, fades to
 `0..20 ms`, source filenames must exist, and IDs are slugified.

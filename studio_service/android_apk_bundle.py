@@ -81,10 +81,22 @@ def _ollama_chat(
     object response (OpenAI-compatible ``response_format``) — callers
     that need structured output must set it and parse with
     :func:`_parse_llm_json_object`; never regex-scrape JSON out of
-    free text (M28)."""
+    free text (M28). Sampling/runtime knobs come from the config's
+    ``options`` block (M29) — seed/num_ctx/num_predict/temperature/
+    top_p/keep_alive — so plans are reproducible and bounded; the
+    top-level ``temperature`` is kept for OpenAI-compatible servers
+    that ignore Ollama's ``options`` block."""
     payload: dict = {
         "model": cfg.ollama_model,
-        "temperature": 0.25,
+        "temperature": cfg.ollama_temperature,
+        "options": {
+            "seed": cfg.ollama_seed,
+            "num_ctx": cfg.ollama_num_ctx,
+            "num_predict": cfg.ollama_num_predict,
+            "temperature": cfg.ollama_temperature,
+            "top_p": cfg.ollama_top_p,
+            "keep_alive": cfg.ollama_keep_alive,
+        },
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -138,6 +150,18 @@ def _parse_llm_json_object(content: str) -> dict | None:
         return None
 
 
+def _truncate_brief(brief: str, cfg: FoundryConfig) -> str:
+    """Truncate a brief to the LLM prompt budget (M29).
+
+    The 4K context budget (num_ctx 4096) leaves ~3.5K tokens for the
+    prompt once output is reserved; 8000 chars is a conservative
+    fit. Overlong briefs are cut, never sent whole — an overflowing
+    prompt fails silently into fallback with no diagnostic.
+    """
+    limit = max(256, cfg.ollama_max_brief_chars)
+    return brief if len(brief) <= limit else brief[:limit]
+
+
 def expand_brief_via_local_llm(app_name: str, genre: str, brief: str, cfg: FoundryConfig | None = None) -> dict:
     c = cfg or FoundryConfig()
     default_palette = {
@@ -152,7 +176,7 @@ def expand_brief_via_local_llm(app_name: str, genre: str, brief: str, cfg: Found
     content = _ollama_chat(
         c,
         "Return strict JSON with keys primary, secondary, accent, highlight (6-digit hex colors), mood, and tagline (max 60 chars).",
-        f"App: {app_name}. Genre: {genre}. Brief: {brief}",
+        f"App: {app_name}. Genre: {genre}. Brief: {_truncate_brief(brief, c)}",
         json_mode=True,
     )
     if content:

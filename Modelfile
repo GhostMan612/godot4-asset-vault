@@ -1,0 +1,22 @@
+# Modelfile for the Asset Foundry's local LLM (M29/M30).
+#
+# Pins the model and runtime behavior every forge LLM call assumes:
+# qwen3.5:4b (one generation up from the old qwen2.5:3b default),
+# 4K context (num_ctx 4096), bounded output (num_predict 512),
+# deterministic seed, low temperature for structured JSON.
+#
+# Create it once on the machine that runs the forge:
+#   ollama create vault-forge -f Modelfile
+# Then either point the forge at it (LOCAL_LLM_MODEL=vault-forge) or
+# leave the default — the API calls carry the same options explicitly,
+# so the Modelfile and the code agree even when the model is pulled
+# directly from the registry.
+FROM qwen3.5:4b
+
+PARAMETER temperature 0.25
+PARAMETER top_p 0.9
+PARAMETER num_ctx 4096
+PARAMETER num_predict 512
+PARAMETER seed 42
+
+SYSTEM """You are the Asset Foundry planner for a Godot 4 game-asset forge. When asked for JSON, return strict JSON only: no markdown fences, no prose, no second object. Keep names slug-style and prompts short."""

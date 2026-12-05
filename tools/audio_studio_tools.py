@@ -178,8 +178,49 @@ def _sanitize_cues(raw_cues: object, source_dir: Path) -> list[dict]:
     return result
 
 
+def _cue_brief(brief: str) -> str:
+    """Truncate the cue prompt's brief to the LLM prompt budget (M29).
+    Uses the shared helper when importable; same 8000-char default."""
+    try:
+        from studio_service.android_apk_bundle import _truncate_brief
+        from studio_service.foundry_config import FoundryConfig
+
+        return _truncate_brief(brief, FoundryConfig())
+    except Exception:
+        return brief[:8000]
+
+
 def _ollama_generate(model: str, prompt: str) -> str | None:
-    payload = json.dumps({"model": model, "prompt": prompt, "format": "json", "stream": False}).encode("utf-8")
+    """Ollama /api/generate call with structured JSON + runtime options
+    (M28/M29): same seed/num_ctx/num_predict/temperature/top_p as the
+    chat path, from the default config."""
+    try:
+        from studio_service.foundry_config import FoundryConfig
+
+        cfg = FoundryConfig()
+    except Exception:
+        cfg = None
+    options = (
+        {
+            "seed": cfg.ollama_seed,
+            "num_ctx": cfg.ollama_num_ctx,
+            "num_predict": cfg.ollama_num_predict,
+            "temperature": cfg.ollama_temperature,
+            "top_p": cfg.ollama_top_p,
+            "keep_alive": cfg.ollama_keep_alive,
+        }
+        if cfg is not None
+        else {"seed": 42, "num_ctx": 4096, "num_predict": 512, "temperature": 0.25, "top_p": 0.9}
+    )
+    payload = json.dumps(
+        {
+            "model": model,
+            "prompt": prompt,
+            "format": "json",
+            "stream": False,
+            "options": options,
+        }
+    ).encode("utf-8")
     req = urllib.request.Request(
         f"{OLLAMA_HOST}/api/generate",
         data=payload,
@@ -219,7 +260,7 @@ def generate_cue_sheet(arguments: dict) -> dict:
     source_dir = ROOT / str(arguments.get("source_dir", "tacplanshooter/audio/sfx"))
     output_dir = str(arguments.get("output_dir", f"{pack}/audio/packed"))
     use_llm = bool(arguments.get("use_llm", True))
-    model = str(arguments.get("model", "qwen2.5:3b"))
+    model = str(arguments.get("model", "qwen3.5:4b"))
 
     cue_list = None
     llm_used = False
@@ -233,7 +274,7 @@ def generate_cue_sheet(arguments: dict) -> dict:
             "target_peak_db must be between -6.0 and -1.0. "
             "fade_ms must be an integer between 0 and 10. "
             "Bus must be exactly SFX, VOX, Music or Ambience. "
-            f"Brief: {brief}. Source files: "
+            f"Brief: {_cue_brief(brief)}. Source files: "
             + ", ".join(p.name for p in sorted(source_dir.glob("*.wav")))
         )
         raw = _ollama_generate(model, prompt)

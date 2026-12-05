@@ -31,7 +31,7 @@ Add this to your MCP client config (Claude Desktop, OpenCode, Cursor, etc.):
       "args": ["C:/godot4-asset-vault/tools/audio_studio_mcp_server.py"],
       "env": {
         "LOCAL_LLM_URL": "http://127.0.0.1:11450",
-        "LOCAL_LLM_MODEL": "qwen2.5:3b",
+        "LOCAL_LLM_MODEL": "qwen3.5:4b",
         "OLLAMA_MODELS": "D:\\ollama\\models"
       }
     }
@@ -183,7 +183,7 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `LOCAL_LLM_URL` | `http://127.0.0.1:11450` | Ollama endpoint |
-| `LOCAL_LLM_MODEL` | `qwen2.5:3b` | installed local model |
+| `LOCAL_LLM_MODEL` | `qwen3.5:4b` | installed local model |
 | `OLLAMA_MODELS` | `D:\ollama\models` | model storage |
 | `COMFYUI_URL` / `COMFYUI_CHECKPOINT` | `...:8188` / SDXL | diffusion backend |
 | `IMAGE_API_URL` / `IMAGE_API_KEY` / `IMAGE_API_MODEL` | unset | cloud image API |
