@@ -43,6 +43,11 @@ from studio_service.foundry_config import FoundryConfig
 DAW_HOST = os.environ.get("TCS_DAW_HOST", "127.0.0.1")
 DAW_PORT = int(os.environ.get("TCS_DAW_PORT", "9450"))
 
+# Max bytes read from a TCS REST render response (m21/P32): an
+# unbounded read lets a hostile DAW exhaust memory. 128 MiB is far
+# above any real render (10 min of 44.1 kHz mono 16-bit is ~50 MiB).
+MAX_TCS_REST_BYTES = 128 * 1024 * 1024
+
 # Correct TCS MCP tool names (from mcp/daw_mcp_server.py).
 MCP_TOOL_FOR_CATEGORY = {
     "sfx": "forge_game_sfx_batch",
@@ -457,7 +462,13 @@ def try_tcs_rest_audio(
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             ctype = resp.headers.get("Content-Type", "")
-            raw = resp.read()
+            # m21: cap the read — a hostile DAW could otherwise exhaust
+            # memory with an unbounded body. 128 MiB is far above any
+            # real render (a 10-minute 44.1 kHz mono 16-bit WAV is
+            # ~50 MiB); anything longer is rejected, not buffered.
+            raw = resp.read(MAX_TCS_REST_BYTES + 1)
+            if len(raw) > MAX_TCS_REST_BYTES:
+                return None
             if "audio/" in ctype or raw[:4] == b"RIFF":
                 output_path.parent.mkdir(parents=True, exist_ok=True)
                 output_path.write_bytes(raw)

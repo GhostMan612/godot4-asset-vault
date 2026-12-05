@@ -136,7 +136,7 @@ TCS_PROBE_KEYS = {
     "tcs_mcp_tools",
     "expected_mcp_tools",
 }
-FORGE_STATUS_KEYS = {"forge_root", "config", "paths", "services", "tcs", "image_backends"}
+FORGE_STATUS_KEYS = {"config", "paths", "services", "tcs", "image_backends"}
 
 
 def _check(condition: bool, message: str) -> None:
