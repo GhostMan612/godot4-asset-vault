@@ -2,29 +2,29 @@
   "default": "tactical_compound",
   "textures": {
     "floor": [
-      "res://assets/textures/concrete_seamless_256.png",
-      "res://assets/textures/metal_grate_seamless_256.png",
-      "res://assets/textures/tactical_grid_overlay_256.png",
-      "res://assets/textures/spacegrunts_25d_expansion_tileset.png"
+      "res://tacplanshooter/textures/concrete_seamless_256.png",
+      "res://tacplanshooter/textures/metal_grate_seamless_256.png",
+      "res://tacplanshooter/textures/tactical_grid_overlay_256.png",
+      "res://tacplanshooter_hd/tilesets/spacegrunts_25d_expansion_tileset.png"
     ],
-    "floor_normal": "res://assets/textures/spacegrunts_25d_tileset_n.png",
-    "wall_top_cap": "res://assets/textures/spacegrunts_25d_tileset.png",
+    "floor_normal": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset_n.png",
+    "wall_top_cap": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset.png",
     "wall_face": [
-      "res://assets/textures/spacegrunts_25d_tileset.png",
-      "res://assets/textures/spacegrunts_25d_expansion_tileset.png",
-      "res://assets/textures/concrete_seamless_256.png",
-      "res://assets/textures/metal_grate_seamless_256.png"
+      "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset.png",
+      "res://tacplanshooter_hd/tilesets/spacegrunts_25d_expansion_tileset.png",
+      "res://tacplanshooter/textures/concrete_seamless_256.png",
+      "res://tacplanshooter/textures/metal_grate_seamless_256.png"
     ],
-    "wall_normal": "res://assets/textures/spacegrunts_25d_tileset_n.png",
-    "wall_ao": "res://assets/textures/fog_noise_256.png",
+    "wall_normal": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset_n.png",
+    "wall_ao": "res://tacplanshooter/textures/fog_noise_256.png",
     "doors": {
-      "CLOSED_UNLOCKED": "res://assets/textures/spacegrunts_25d_tileset.png",
-      "LOCKED": "res://assets/textures/spacegrunts_25d_tileset.png",
-      "BARRICADED": "res://assets/textures/spacegrunts_25d_tileset.png",
-      "OPEN": "res://assets/textures/spacegrunts_25d_tileset.png",
-      "BREACHED": "res://assets/textures/spacegrunts_25d_expansion_tileset.png"
+      "CLOSED_UNLOCKED": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset.png",
+      "LOCKED": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset.png",
+      "BARRICADED": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset.png",
+      "OPEN": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_tileset.png",
+      "BREACHED": "res://tacplanshooter_hd/tilesets/spacegrunts_25d_expansion_tileset.png"
     },
-    "props_atlas": "res://assets/sprites/units_and_vehicles_sheet.png"
+    "props_atlas": "res://themes/tactical_compound/props_atlas.png"
   },
   "themes": [
     {"id": "tactical_compound", "palette": {"floor_tint": [0.94, 0.97, 1.0, 1.0], "fog_color": [0.05, 0.08, 0.12, 0.55], "light_color": [0.85, 0.93, 1.0, 1.0], "grid_color": [0.06, 0.14, 0.20, 0.14]}},

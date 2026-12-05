@@ -6,7 +6,7 @@ class_name ThemeRegistry
 extends Object
 
 const DEFAULT_ID: StringName = &"tactical_compound"
-const REGISTRY_PATH := "res://addons/godot4-asset-vault/themes/registry.json"
+const REGISTRY_PATH := "res://themes/registry.json"
 
 
 static func for_id(id: StringName) -> TilesetTheme:
@@ -40,10 +40,17 @@ static func _entry(entries: Array, id: String) -> Dictionary:
 static func _registry() -> Dictionary:
 	var f := FileAccess.open(REGISTRY_PATH, FileAccess.READ)
 	if f == null:
+		var msg := "ThemeRegistry: registry file missing at %s (FileAccess error %d)" % [REGISTRY_PATH, FileAccess.get_open_error()]
+		push_error(msg)
+		assert(false, msg)
 		return {}
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	var text := f.get_as_text()
 	f.close()
+	var parsed: Variant = JSON.parse_string(text)
 	if typeof(parsed) != TYPE_DICTIONARY:
+		var bad_msg := "ThemeRegistry: registry file at %s is not a JSON object" % REGISTRY_PATH
+		push_error(bad_msg)
+		assert(false, bad_msg)
 		return {}
 	return parsed as Dictionary
 
@@ -83,6 +90,19 @@ static func _build(id: String, entry: Dictionary, textures: Dictionary) -> Tiles
 
 
 static func _tex(path: String) -> Texture2D:
-	if path == "" or not ResourceLoader.exists(path):
+	if path == "":
+		var empty_msg := "ThemeRegistry: empty texture path in registry (missing key?)"
+		push_error(empty_msg)
+		assert(false, empty_msg)
 		return null
-	return ResourceLoader.load(path) as Texture2D
+	if not ResourceLoader.exists(path):
+		var missing_msg := "ThemeRegistry: listed texture missing: %s" % path
+		push_error(missing_msg)
+		assert(false, missing_msg)
+		return null
+	var loaded := ResourceLoader.load(path) as Texture2D
+	if loaded == null:
+		var load_msg := "ThemeRegistry: listed texture failed to load as Texture2D: %s" % path
+		push_error(load_msg)
+		assert(false, load_msg)
+	return loaded
