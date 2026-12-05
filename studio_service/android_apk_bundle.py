@@ -14,7 +14,6 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-import wave
 import zipfile
 import numpy as np
 from PIL import Image, ImageDraw
@@ -24,7 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from studio_service.foundry_config import FoundryConfig
-from studio_service.loudness import apply_k_weighted_lufs_norm
+from studio_service.image_utils import slugify, write_wav_mono
 from studio_service.path_sandbox import (
     clamp_bgm_duration,
     clamp_dimension,
@@ -58,10 +57,6 @@ ADAPTIVE_ICON_XML = """<?xml version="1.0" encoding="utf-8"?>
     <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
 </adaptive-icon>
 """
-
-
-def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_") or "android_app"
 
 
 def is_valid_hex_color(value) -> bool:
@@ -341,17 +336,6 @@ def render_button_sheet(accent: tuple[int, int, int], secondary: tuple[int, int,
         )
         sheet.alpha_composite(tile, (col * btn_w, row * btn_h))
     return sheet
-
-
-def write_wav_mono(path: Path, samples: np.ndarray, sample_rate: int = 44100, target_lufs: float = -16.0) -> None:
-    mastered = apply_k_weighted_lufs_norm(samples, sample_rate, target_lufs=target_lufs)
-    pcm = (mastered * 32767.0).astype(np.int16)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm.tobytes())
 
 
 def synthesize_ui_sfx(kind: str, output_path: Path, sample_rate: int = 44100, cfg: FoundryConfig | None = None) -> dict:
@@ -692,7 +676,7 @@ def generate_android_apk_package(
     palette: dict | None = None,
 ) -> dict:
     c = cfg or FoundryConfig()
-    slug = slugify(app_name)
+    slug = slugify(app_name, fallback="android_app")
     # A caller-supplied output_dir must stay inside the vault (M45).
     out_root = sandboxed_path(output_dir, ROOT) if output_dir is not None else BUNDLES_DIR
     out_root.mkdir(parents=True, exist_ok=True)

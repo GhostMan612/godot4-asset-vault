@@ -9,11 +9,17 @@ import io
 import json
 from pathlib import Path
 import re
+import sys
 import urllib.parse
 import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio_service.image_utils import slugify
+
 VENDOR_DIR = ROOT / "vendor"
 PBR_DIR = VENDOR_DIR / "pbr_materials"
 PBR_MANIFEST_PATH = VENDOR_DIR / "pbr_manifest.json"
@@ -55,8 +61,6 @@ def fetch_json(url: str, timeout: int = 30) -> dict:
     return json.loads(fetch_bytes(url, timeout=timeout).decode("utf-8"))
 
 
-def safe_slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_")
 
 
 def write_safe_file(base_dir: Path, filename: str, data: bytes) -> Path:
@@ -147,7 +151,7 @@ def sync_ambientcg(queries: tuple[tuple[str, int], ...], dry_run: bool) -> list[
             if not chosen or not chosen.get("fullDownloadPath"):
                 continue
 
-            mat_id = f"acg_{safe_slug(asset_id)}"
+            mat_id = f"acg_{slugify(asset_id, fallback='')}"
             if dry_run:
                 results.append(
                     {
@@ -230,7 +234,7 @@ def sync_polyhaven(keywords: tuple[tuple[str, int], ...], dry_run: bool) -> list
 
             seen_slugs.add(slug)
             matched += 1
-            mat_id = f"ph_{safe_slug(slug)}"
+            mat_id = f"ph_{slugify(slug, fallback='')}"
 
             if dry_run:
                 results.append(

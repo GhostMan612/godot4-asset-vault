@@ -6,12 +6,16 @@ from __future__ import annotations
 import json
 import math
 import random
-import struct
-import wave
+import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio_service.image_utils import sprite_frames_tres, write_wav_mono
+
 SEED = 612404
 
 PALETTE = {
@@ -608,18 +612,6 @@ def render_icon_png(name: str, color_hex: str, size: int = 64) -> Image.Image:
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def write_wav(path: Path, samples: list[float], sr: int = 44100) -> None:
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sr)
-        frames = bytearray()
-        for v in samples:
-            clamped = max(-1.0, min(1.0, v))
-            frames.extend(struct.pack("<h", int(clamped * 32767)))
-        wf.writeframes(bytes(frames))
-
-
 def generate_sfx() -> list[dict]:
     sr = 44100
     rng = random.Random(SEED + 999)
@@ -629,7 +621,7 @@ def generate_sfx() -> list[dict]:
         n = int(sr * dur)
         data = [fn(i / sr, dur) for i in range(n)]
         p = ROOT / "tacplanshooter/audio/sfx" / f"{name}.wav"
-        write_wav(p, data, sr)
+        write_wav_mono(p, data, sr)
         specs.append({"path": f"tacplanshooter/audio/sfx/{name}.wav", "category": "audio_sfx", "sample_rate": sr, "duration_sec": dur})
 
     gen("ui_click_tactical", 0.055, lambda t, d: math.sin(2 * math.pi * (1400 - 600 * (t / d)) * t) * math.exp(-t * 65) * 0.6)
@@ -975,44 +967,9 @@ def write_sprite_frames(
     texture_res_path: str,
     anims: list[tuple[str, list[tuple[int, int]], float, bool]],
 ) -> dict:
-    sub_blocks: list[str] = []
-    coord_to_id: dict[tuple[int, int], str] = {}
-    for _, frames, _, _ in anims:
-        for cx, cy in frames:
-            if (cx, cy) not in coord_to_id:
-                sid = f"AtlasTexture_{cx}_{cy}"
-                coord_to_id[(cx, cy)] = sid
-                sub_blocks.append(
-                    f'[sub_resource type="AtlasTexture" id="{sid}"]\n'
-                    'atlas = ExtResource("1_sheet")\n'
-                    f"region = Rect2({cx * 64}, {cy * 64}, 64, 64)\n"
-                )
-
-    anim_blocks: list[str] = []
-    for anim_name, frames, speed, loop in anims:
-        frame_items = ", ".join(
-            '{\n"duration": 1.0,\n"texture": SubResource("' + coord_to_id[c] + '")\n}'
-            for c in frames
-        )
-        loop_str = "true" if loop else "false"
-        anim_blocks.append(
-            "{\n"
-            f'"frames": [{frame_items}],\n'
-            f'"loop": {loop_str},\n'
-            f'"name": &"{anim_name}",\n'
-            f'"speed": {speed:.1f}\n'
-            "}"
-        )
-
-    load_steps = 1 + len(sub_blocks) + 1
-    tres = (
-        f'[gd_resource type="SpriteFrames" load_steps={load_steps} format=3]\n\n'
-        f'[ext_resource type="Texture2D" path="{texture_res_path}" id="1_sheet"]\n\n'
-        + "\n".join(sub_blocks)
-        + "\n[resource]\nanimations = ["
-        + ", ".join(anim_blocks)
-        + "]\n"
-    )
+    # Text builder lives in studio_service.image_utils now; this
+    # wrapper only writes the file and reports the manifest entry.
+    tres = sprite_frames_tres(texture_res_path, anims)
     p = ROOT / "tacplanshooter/resources" / out_name
     p.write_text(tres, encoding="utf-8")
     return {"path": f"tacplanshooter/resources/{out_name}", "category": "godot_spriteframes", "animations": len(anims)}

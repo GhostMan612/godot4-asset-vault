@@ -12,6 +12,11 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio_service.image_utils import chroma_key_and_despill
+
 PACK_DIR = ROOT / "pathfinder_god_hd"
 RAW_DIR = PACK_DIR / "raw"
 TOKEN_DIR = PACK_DIR / "tokens"
@@ -29,26 +34,6 @@ TOKEN_NAMES = [
     "monster_void_cultist",
     "monster_astral_hound",
 ]
-
-
-def chroma_key_and_despill(img: Image.Image) -> Image.Image:
-    rgba = np.array(img.convert("RGBA"), dtype=np.float32)
-    r, g, b = rgba[:, :, 0], rgba[:, :, 1], rgba[:, :, 2]
-
-    magenta_score = np.minimum(r, b) - g
-    is_bg = (magenta_score > 70.0) & (r > 130.0) & (b > 130.0) & (g < 140.0)
-    is_fringe = (~is_bg) & (magenta_score > 20.0) & (r > 100.0) & (b > 100.0)
-
-    alpha = np.where(is_bg, 0.0, 255.0)
-    alpha = np.where(is_fringe, np.clip(255.0 - (magenta_score - 20.0) * 4.5, 0.0, 255.0), alpha)
-
-    despill_cap = np.maximum(g, np.minimum(r, b) * 0.55)
-    r = np.where(is_fringe, np.minimum(r, despill_cap), r)
-    b = np.where(is_fringe, np.minimum(b, despill_cap), b)
-
-    out = np.stack([r, g, b, alpha], axis=-1)
-    out[alpha == 0.0, :3] = 0.0
-    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), mode="RGBA")
 
 
 def slice_tokens(raw_path: Path) -> list[str]:

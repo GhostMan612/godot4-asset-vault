@@ -22,7 +22,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import urllib.error
 import urllib.parse
@@ -48,6 +47,12 @@ from studio_service.android_apk_bundle import (
     render_gradient_backdrop,
 )
 from studio_service.foundry_config import FoundryConfig
+from studio_service.image_utils import (
+    chroma_key_and_despill,
+    http_json as _http_json,
+    slugify,
+    sobel_normal_and_spec,
+)
 from studio_service.path_sandbox import (
     clamp_dimension,
     clamp_sprite_grid,
@@ -68,10 +73,6 @@ DEFAULT_SPLASH = ("splash_phone", "android12_splash_mask")
 DEFAULT_UI = ("buttons_4state", "panel", "icon_set")
 
 
-def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9_]+", "_", str(text).lower()).strip("_") or "asset"
-
-
 def resolve_output(value: str | Path | None, default_rel: str) -> Path:
     """Resolve a caller-supplied output path. Relative paths stay inside the vault.
 
@@ -83,16 +84,6 @@ def resolve_output(value: str | Path | None, default_rel: str) -> Path:
 
 def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _http_json(url: str, payload: dict | None = None, timeout: int = 60) -> dict:
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json"}
-    if data is not None:
-        headers["Accept"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -447,20 +438,8 @@ def generate_image(
 
 
 # ---------------------------------------------------------------------------
-# Sprite sheet processing (reuses the vault's deterministic chroma-key code)
+# Sprite sheet processing (chroma key + normal maps live in image_utils)
 # ---------------------------------------------------------------------------
-
-def _chroma_key(img: Image.Image) -> Image.Image:
-    from pack_defect_anim_sheets import chroma_key_and_despill
-
-    return chroma_key_and_despill(img)
-
-
-def _normal_and_spec(img: Image.Image) -> tuple[Image.Image, Image.Image]:
-    from pack_defect_anim_sheets import build_normal_and_specular
-
-    return build_normal_and_specular(img)
-
 
 def _normalize_grid(sheet: Image.Image, cols: int, rows: int, cell: int) -> Image.Image:
     w, h = sheet.size
@@ -476,7 +455,7 @@ def _normalize_grid(sheet: Image.Image, cols: int, rows: int, cell: int) -> Imag
                 int(round((col + 1) * src_cw)) - 6,
                 int(round((row + 1) * src_ch)) - 6,
             )
-            tile = _chroma_key(sheet.crop(box))
+            tile = chroma_key_and_despill(sheet.crop(box))
             bbox = tile.getbbox()
             if bbox is None:
                 continue
@@ -584,7 +563,7 @@ def forge_sprite_package(
         normalized = _normalize_grid(im.convert("RGBA"), cols, rows, cell)
     sheet_path = sprite_dir / f"{slug}_sheet.png"
     normalized.save(sheet_path, format="PNG")
-    normal_img, spec_img = _normal_and_spec(normalized)
+    normal_img, spec_img = sobel_normal_and_spec(normalized, strength=2.4, spec_power=1.35, spec_gain=1.4)
     normal_path = sprite_dir / f"{slug}_sheet_n.png"
     spec_path = sprite_dir / f"{slug}_sheet_s.png"
     normal_img.save(normal_path, format="PNG")

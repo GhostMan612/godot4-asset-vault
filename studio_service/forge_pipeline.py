@@ -27,13 +27,13 @@ if str(ROOT) not in sys.path:
 
 from studio_service.android_apk_bundle import (
     generate_android_apk_package,
-    slugify,
     synthesize_bgm_loop,
     synthesize_ui_sfx,
 )
 from dataclasses import asdict
 
 from studio_service.foundry_config import FoundryConfig, check_environment
+from studio_service.image_utils import slugify
 from studio_service.image_forge import (
     forge_backgrounds,
     forge_splash_screens,
