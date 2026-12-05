@@ -53,6 +53,7 @@ OLLAMA_HOST = _ollama_base_url()
 # Path sandbox + clamps (M45/M36): every MCP write path goes through these.
 # ROOT is on sys.path by the time _ollama_base_url() returns, so this import
 # works the same way the lazy studio_service.foundry_config import below does.
+from studio_service.loudness import integrated_loudness
 from studio_service.path_sandbox import (
     clamp_dimension,
     clamp_sfx_duration,
@@ -79,42 +80,6 @@ def _write_wav(path: Path, data: np.ndarray, rate: int) -> None:
         wf.setsampwidth(2)
         wf.setframerate(rate)
         wf.writeframes(pcm.tobytes())
-
-
-def _biquad(x: np.ndarray, b0: float, b1: float, b2: float, a1: float, a2: float) -> np.ndarray:
-    y = np.zeros_like(x)
-    z1 = z2 = 0.0
-    for i in range(len(x)):
-        xi = float(x[i])
-        yi = b0 * xi + z1
-        z1 = b1 * xi - a1 * yi + z2
-        z2 = b2 * xi - a2 * yi
-        y[i] = yi
-    return y
-
-
-def _k_weight(x: np.ndarray, rate: int) -> np.ndarray:
-    """BS.1770-style K-weighting: +4 dB shelf at 1.5 kHz and 38 Hz high-pass."""
-    w0 = 2.0 * math.pi * 1500.0 / rate
-    alpha = math.sin(w0) / (2.0 * math.sqrt(0.5))
-    A = 10.0 ** (4.0 / 40.0)
-    b0 = A * ((A + 1) + (A - 1) * math.cos(w0) + 2.0 * math.sqrt(A) * alpha)
-    b1 = -2.0 * A * ((A - 1) + (A + 1) * math.cos(w0))
-    b2 = A * ((A + 1) + (A - 1) * math.cos(w0) - 2.0 * math.sqrt(A) * alpha)
-    a0 = (A + 1) - (A - 1) * math.cos(w0) + 2.0 * math.sqrt(A) * alpha
-    a1 = 2.0 * ((A - 1) - (A + 1) * math.cos(w0))
-    a2 = (A + 1) - (A - 1) * math.cos(w0) - 2.0 * math.sqrt(A) * alpha
-    y = _biquad(x, b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
-
-    w0 = 2.0 * math.pi * 38.0 / rate
-    alpha = math.sin(w0) / (2.0 * math.sqrt(0.5))
-    b0 = (1.0 + math.cos(w0)) / 2.0
-    b1 = -(1.0 + math.cos(w0))
-    b2 = b0
-    a0 = 1.0 + alpha
-    a1 = -2.0 * math.cos(w0)
-    a2 = 1.0 - alpha
-    return _biquad(y, b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
 
 
 def _display_path(path: Path) -> str:
@@ -391,19 +356,15 @@ def master_audio(arguments: dict) -> dict:
     target_lufs = arguments.get("target_lufs_db")
 
     audio, rate, channels = _read_wav(source)
-    lufs_before = None
-    if target_lufs is not None:
-        weighted = _k_weight(audio if audio.ndim == 1 else audio.mean(axis=1), rate)
-        mean_sq = float(np.mean(np.square(weighted)))
-        lufs_before = -0.691 + 10.0 * math.log10(max(mean_sq, 1e-12))
-        audio = audio * _db_to_lin(float(target_lufs) - lufs_before)
 
-    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-    ceiling = _db_to_lin(target_peak_db)
-    if peak > ceiling:
-        audio = audio * (ceiling / peak)
-    if soft_clip:
-        audio = np.tanh(audio)
+    def _mono(data: np.ndarray) -> np.ndarray:
+        return data if data.ndim == 1 else data.mean(axis=1)
+
+    # m30: fade BEFORE normalizing. The old order normalized to the
+    # target peak (or LUFS) and then faded, so attack-transient cues
+    # whose peak sits in the faded region landed below target
+    # (click -3.63 vs -3.0). Fading first means the normalize step
+    # sees the final shape and the peak target is actually met.
     if fade_ms > 0:
         frames = min(int(rate * fade_ms / 1000.0), max(1, len(audio) // 2))
         ramp = np.linspace(0.0, 1.0, frames, dtype=np.float32)
@@ -414,21 +375,39 @@ def master_audio(arguments: dict) -> dict:
             audio[:frames, :] *= ramp[:, None]
             audio[-frames:, :] *= ramp[::-1, None]
 
+    lufs_before = None
+    if target_lufs is not None:
+        lufs_before = integrated_loudness(_mono(audio), rate)
+        if lufs_before != float("-inf"):
+            audio = audio * _db_to_lin(float(target_lufs) - lufs_before)
+
+    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    ceiling = _db_to_lin(target_peak_db)
+    if peak > ceiling:
+        audio = audio * (ceiling / peak)
+    if soft_clip:
+        audio = np.tanh(audio)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     _write_wav(out_path, audio, rate)
     lufs_after = None
     if target_lufs is not None:
-        weighted = _k_weight(audio if audio.ndim == 1 else audio.mean(axis=1), rate)
-        lufs_after = -0.691 + 10.0 * math.log10(max(float(np.mean(np.square(weighted))), 1e-12))
+        lufs_after = integrated_loudness(_mono(audio), rate)
     final = float(np.max(np.abs(audio)))
+    # Silence measures -inf LUFS; report it as null, not JSON Infinity.
+    def _report(value: float | None) -> float | None:
+        if value is None or value == float("-inf"):
+            return None
+        return round(value, 2)
+
     return {
         "status": "ok",
         "out_path": _display_path(out_path),
         "peak_db": round(_lin_to_db(final), 2),
         "rms_db": round(_lin_to_db(float(np.sqrt(np.mean(np.square(audio))))), 2),
-        "lufs_before": round(lufs_before, 2) if lufs_before is not None else None,
+        "lufs_before": _report(lufs_before),
         "target_lufs_db": float(target_lufs) if target_lufs is not None else None,
-        "lufs_after": round(lufs_after, 2) if lufs_after is not None else None,
+        "lufs_after": _report(lufs_after),
         "sample_rate": rate,
     }
 
