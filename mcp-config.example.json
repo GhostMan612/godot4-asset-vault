@@ -1,5 +1,5 @@
 {
-  "_comment": "Replace /path/to/godot4-asset-vault with the real checkout. OLLAMA_MODELS / VENV_HUB_DIR are optional: when unset, the forge uses the platform default (Windows paths on Windows; not configured on Linux/macOS). Run 'python studio_service/foundry_config.py --check' to see warnings for missing paths.",
+  "_comment": "Replace /path/to/godot4-asset-vault with the real checkout. Run 'python studio_service/foundry_config.py --check' to see warnings for missing paths.",
   "mcpServers": {
     "asset-forge": {
       "args": [
@@ -8,9 +8,7 @@
       "command": "python",
       "env": {
         "LOCAL_LLM_MODEL": "qwen3.5:4b",
-        "LOCAL_LLM_URL": "http://127.0.0.1:11450",
-        "OLLAMA_MODELS": "/path/to/ollama/models",
-        "VENV_HUB_DIR": "/path/to/venv-hub"
+        "LOCAL_LLM_URL": "http://127.0.0.1:11450"
       }
     }
   }

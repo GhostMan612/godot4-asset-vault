@@ -31,8 +31,7 @@ Add this to your MCP client config (Claude Desktop, OpenCode, Cursor, etc.):
       "args": ["/path/to/godot4-asset-vault/tools/audio_studio_mcp_server.py"],
       "env": {
         "LOCAL_LLM_URL": "http://127.0.0.1:11450",
-        "LOCAL_LLM_MODEL": "qwen3.5:4b",
-        "OLLAMA_MODELS": "/path/to/ollama/models"
+        "LOCAL_LLM_MODEL": "qwen3.5:4b"
       }
     }
   }
@@ -198,7 +197,6 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | --- | --- | --- |
 | `LOCAL_LLM_URL` | `http://127.0.0.1:11450` | Ollama endpoint |
 | `LOCAL_LLM_MODEL` | `qwen3.5:4b` | installed local model |
-| `OLLAMA_MODELS` | unset on Linux/macOS; `D:\ollama\models` on Windows | model storage |
 | `COMFYUI_URL` / `COMFYUI_CHECKPOINT` | `...:8188` / SDXL | diffusion backend |
 | `IMAGE_API_URL` / `IMAGE_API_KEY` / `IMAGE_API_MODEL` | unset | cloud image API |
 | `LOCAL_DIFFUSERS_MODEL` | `stabilityai/sdxl-turbo` | local diffusion |
@@ -207,15 +205,19 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | `TCS_DAW_HOST` / `TCS_DAW_PORT` | `127.0.0.1` / `9450` | DAW IPC |
 | `VAULT_API_HOST` / `VAULT_API_PORT` | `127.0.0.1` / `8787` | REST forge |
 | `VAULT_API_KEY` | unset (no auth) | REST forge API key (401 without it) |
-| `VENV_HUB_DIR` | unset on Linux/macOS; `C:\venv-hub` on Windows | shared Python env |
 
-**Platform defaults (G2).** The three path settings above (`OLLAMA_MODELS`,
-`VENV_HUB_DIR`, `TCS_REPO_DIR`) keep their Windows defaults on Windows only;
-on Linux/macOS they default to unset. An unset or missing path is not
-silent: `python studio_service/foundry_config.py --check` prints a
-`warnings` list (also surfaced by `forge_status`, with no paths — the
-strings name the field, not the directory), and `forge_status` reports
-each path only as a `*_exists` boolean.
+**Platform defaults (G2).** The path setting above (`TCS_REPO_DIR`) keeps
+its Windows default on Windows only; on Linux/macOS it defaults to unset.
+An unset or missing path is not silent: `python
+studio_service/foundry_config.py --check` prints a `warnings` list (also
+surfaced by `forge_status`, with no paths — the strings name the field,
+not the directory), and `forge_status` reports each path only as a
+`*_exists` boolean.
+
+> **Removed in P42:** `OLLAMA_MODELS` and `VENV_HUB_DIR` were deleted —
+> nothing in the forge ever loaded a model or a venv from them (Ollama
+> serves models over HTTP; the forge runs in its own venv). Setting them
+> has no effect.
 
 ## 7. Design rule
 

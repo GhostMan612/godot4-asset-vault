@@ -11,6 +11,35 @@ from pathlib import Path
 import sys
 import urllib.error
 import urllib.request
+import warnings
+
+
+def _env_int(env_name: str, default: int) -> int:
+    """Parse an int env var without crashing import on garbage (M44).
+
+    A bad value warns and falls back to the default — importing the
+    config module must never fail because of a typo in the env.
+    """
+    raw = os.environ.get(env_name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        warnings.warn(f"{env_name}={raw!r} is not an integer; using default {default}")
+        return default
+
+
+def _env_float(env_name: str, default: float) -> float:
+    """Parse a float env var without crashing import on garbage (M44)."""
+    raw = os.environ.get(env_name)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        warnings.warn(f"{env_name}={raw!r} is not a number; using default {default}")
+        return default
 
 
 def _platform_default(env_name: str, windows: str) -> str:
@@ -31,30 +60,37 @@ def _platform_default(env_name: str, windows: str) -> str:
 
 @dataclass(frozen=True)
 class FoundryConfig:
-    venv_hub_dir: str = _platform_default("VENV_HUB_DIR", r"C:\venv-hub")
+    # NOTE (M44/P42): VENV_HUB_DIR and OLLAMA_MODELS were deleted —
+    # nothing in the forge ever loaded a venv or a model from them;
+    # they were only existence-checked and dumped. Setting them has
+    # no effect. Ollama serves models over HTTP; the forge runs in
+    # its own venv.
     ollama_url: str = os.environ.get("LOCAL_LLM_URL", "http://127.0.0.1:11450")
-    ollama_models_dir: str = _platform_default("OLLAMA_MODELS", r"D:\ollama\models")
     ollama_model: str = os.environ.get("LOCAL_LLM_MODEL", "qwen3.5:4b")
     # Ollama runtime options (M29): one place for every forge LLM call.
     # num_ctx 4096 is the 4K context budget (handbook Pack 3 §3.3);
     # num_predict caps a rambling small model; seed makes plans
     # reproducible for a fixed brief. All env-overridable.
-    ollama_num_ctx: int = int(os.environ.get("OLLAMA_NUM_CTX", "4096"))
-    ollama_num_predict: int = int(os.environ.get("OLLAMA_NUM_PREDICT", "512"))
-    ollama_seed: int = int(os.environ.get("OLLAMA_SEED", "42"))
-    ollama_temperature: float = float(os.environ.get("OLLAMA_TEMPERATURE", "0.25"))
-    ollama_top_p: float = float(os.environ.get("OLLAMA_TOP_P", "0.9"))
+    ollama_num_ctx: int = _env_int("OLLAMA_NUM_CTX", 4096)
+    ollama_num_predict: int = _env_int("OLLAMA_NUM_PREDICT", 512)
+    ollama_seed: int = _env_int("OLLAMA_SEED", 42)
+    ollama_temperature: float = _env_float("OLLAMA_TEMPERATURE", 0.25)
+    ollama_top_p: float = _env_float("OLLAMA_TOP_P", 0.9)
     ollama_keep_alive: str = os.environ.get("OLLAMA_KEEP_ALIVE", "5m")
     # Max brief characters sent to the LLM in one prompt (M29). A brief
     # longer than this is truncated to the budget instead of overflowing
     # the context window and failing silently into fallback.
-    ollama_max_brief_chars: int = int(os.environ.get("OLLAMA_MAX_BRIEF_CHARS", "8000"))
+    ollama_max_brief_chars: int = _env_int("OLLAMA_MAX_BRIEF_CHARS", 8000)
     tcs_repo_dir: str = _platform_default("TCS_REPO_DIR", r"C:\Toxic Creationz Studio")
     tcs_api_url: str = os.environ.get("TCS_API_URL", "http://127.0.0.1:8000")
+    # DAW native IPC address (M44): lives in the config now, not in
+    # import-time module globals — _daw_rpc reads these from its cfg.
+    tcs_daw_host: str = os.environ.get("TCS_DAW_HOST", "127.0.0.1")
+    tcs_daw_port: int = _env_int("TCS_DAW_PORT", 9450)
     comfyui_url: str = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188")
     image_backend: str = os.environ.get("IMAGE_BACKEND", "auto")
     vault_api_host: str = os.environ.get("VAULT_API_HOST", "127.0.0.1")
-    vault_api_port: int = int(os.environ.get("VAULT_API_PORT", "8787"))
+    vault_api_port: int = _env_int("VAULT_API_PORT", 8787)
     # Opt-in REST API key (M21/P32): when set, /api/v1/* requires
     # `X-Vault-API-Key: <key>` or `Authorization: Bearer <key>`.
     # Empty (the default) means localhost-only, no auth — the server
@@ -75,8 +111,6 @@ def check_environment(cfg: FoundryConfig | None = None) -> dict:
     # Guard the empty string: Path("").exists() is True (it is "."),
     # so an unconfigured path must be checked as False, not probed.
     paths = {
-        "venv_hub_exists": bool(c.venv_hub_dir) and Path(c.venv_hub_dir).exists(),
-        "ollama_models_exists": bool(c.ollama_models_dir) and Path(c.ollama_models_dir).exists(),
         "tcs_repo_exists": bool(c.tcs_repo_dir) and Path(c.tcs_repo_dir).exists(),
     }
     # Warn instead of failing silently (G2): a missing path used to
@@ -85,8 +119,6 @@ def check_environment(cfg: FoundryConfig | None = None) -> dict:
     # them on the unauthenticated status endpoint (M21/P32).
     warnings = []
     for field, env_name, exists in (
-        ("venv_hub_dir", "VENV_HUB_DIR", paths["venv_hub_exists"]),
-        ("ollama_models_dir", "OLLAMA_MODELS", paths["ollama_models_exists"]),
         ("tcs_repo_dir", "TCS_REPO_DIR", paths["tcs_repo_exists"]),
     ):
         if not getattr(c, field):

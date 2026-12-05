@@ -64,7 +64,7 @@ class TestIpcRouting(unittest.TestCase):
     def test_unknown_category_makes_no_daw_call(self):
         calls = []
         with mock.patch.object(
-            bridge, "_daw_rpc", side_effect=lambda m, p, timeout=40: calls.append(m) or {"ok": True}
+            bridge, "_daw_rpc", side_effect=lambda m, p, timeout=40, cfg=None: calls.append(m) or {"ok": True}
         ):
             self.assertIsNone(
                 bridge.try_tcs_ipc_audio("x", "stem", 1.0, Path("/tmp/out.wav"))
@@ -74,7 +74,7 @@ class TestIpcRouting(unittest.TestCase):
     def test_bgm_generate_failure_blocks_export(self):
         calls = []
 
-        def fake_rpc(method, params, timeout=40):
+        def fake_rpc(method, params, timeout=40, cfg=None):
             calls.append(method)
             if method == "bgm.generate":
                 return None
@@ -90,7 +90,7 @@ class TestIpcRouting(unittest.TestCase):
         calls = []
         staged = Path("/tmp/staged.wav")
 
-        def fake_rpc(method, params, timeout=40):
+        def fake_rpc(method, params, timeout=40, cfg=None):
             calls.append(method)
             if method == "bgm.generate":
                 return {"arrangement": "ok"}
