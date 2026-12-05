@@ -53,12 +53,14 @@ the committed frames file). It is consumed by
 `showcase/vault_expansion_showcase.gd`.
 
 Known pre-existing drift (not introduced here, do not "fix" by re-running):
-re-running `tools/pack_defect_anim_sheets.py` or
-`tools/pack_pathfinder_god_pack.py` in this environment regenerates PNGs
+re-running `tools/pack_defect_anim_sheets.py`,
+`tools/pack_pathfinder_god_pack.py`, or
+`tools/pack_8dir_sprite3d_atlas.py` in this environment regenerates PNGs
 whose pixels differ from the committed sheets (e.g. all 12 defect-roster
-sheet PNGs, and the Pathfinder HUD sheet/pieces) — the committed art was
-packed with a different pipeline version or raw export. The `.tres` writers
-are deterministic and byte-identical; the PNGs are not re-emitted by this PR.
+sheet PNGs, the Pathfinder HUD sheet/pieces, and all 6 8-direction unit
+atlas PNGs) — the committed art was packed with a different pipeline
+version or raw export. The `.tres` writers are deterministic and
+byte-identical; the PNGs are not re-emitted by this PR.
 
 Pathfinder HUD naming: the 27 Nov 2026 refresh renamed the HUD pieces to
 `eldritch_hud_piece_XX.png` (matching `pack_manifest.json` and the showcase)
