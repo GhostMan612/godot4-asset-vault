@@ -1,8 +1,13 @@
 {
   "pack": "tacplanshooter",
   "cue_sheet": "audio/cue_sheet.json",
-  "cue_sheet_sha256": "b68752be7ab9ac92",
+  "cue_sheet_sha256": "d693812af86f0df9",
   "buses": [
+    {
+      "name": "Master",
+      "send": "Master",
+      "volume_db": 0.0
+    },
     {
       "name": "Music",
       "send": "Master",
@@ -22,6 +27,11 @@
       "name": "Ambience",
       "send": "Master",
       "volume_db": -9.0
+    },
+    {
+      "name": "UI",
+      "send": "Master",
+      "volume_db": -3.0
     }
   ],
   "cues": [
@@ -94,7 +104,7 @@
       "source": "tacplanshooter/audio/sfx/ui_click_tactical.wav",
       "target": "tacplanshooter/audio/packed/ui_click_tactical.wav",
       "role": "ui",
-      "bus": "SFX",
+      "bus": "UI",
       "loop": false,
       "sample_rate": 44100,
       "channels": 1,
@@ -110,7 +120,7 @@
       "source": "tacplanshooter/audio/sfx/ui_confirm_go.wav",
       "target": "tacplanshooter/audio/packed/ui_confirm_go.wav",
       "role": "ui",
-      "bus": "SFX",
+      "bus": "UI",
       "loop": false,
       "sample_rate": 44100,
       "channels": 1,
@@ -126,7 +136,7 @@
       "source": "tacplanshooter/audio/sfx/ui_error_blocked.wav",
       "target": "tacplanshooter/audio/packed/ui_error_blocked.wav",
       "role": "ui",
-      "bus": "SFX",
+      "bus": "UI",
       "loop": false,
       "sample_rate": 44100,
       "channels": 1,
@@ -142,7 +152,7 @@
       "source": "tacplanshooter/audio/sfx/ui_waypoint_place.wav",
       "target": "tacplanshooter/audio/packed/ui_waypoint_place.wav",
       "role": "ui",
-      "bus": "SFX",
+      "bus": "UI",
       "loop": false,
       "sample_rate": 44100,
       "channels": 1,

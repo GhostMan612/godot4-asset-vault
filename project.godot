@@ -19,3 +19,6 @@ textures/canvas_textures/default_texture_filter=0
 [editor_plugins]
 enabled=PackedStringArray("res://addons/godot4_asset_vault/plugin.cfg")
 
+[audio]
+default_bus_layout="res://tacplanshooter/audio/packed/audio_bus_layout.tres"
+

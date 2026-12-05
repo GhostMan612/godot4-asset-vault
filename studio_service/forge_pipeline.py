@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import zipfile
@@ -79,6 +80,34 @@ def forge_plan(brief: str, app_name: str = "SovereignApp", genre: str = "tactica
     return {"status": "ok", "plan": plan, "planned_asset_count": sum(len(plan[k]) for k in ("sprites", "backgrounds", "splash", "ui")) + len(DEFAULT_SFX) + len(DEFAULT_BGM)}
 
 
+# M14: an AudioStreamRandomizer has no bus property — the bus lives on the
+# AudioStreamPlayer that plays it (the showcase sets player.bus from the
+# cue record). The forge therefore records the bus per stream in the
+# manifest, and the player side reads it from there.
+UI_SFX_KINDS = frozenset(DEFAULT_SFX)
+RANDOMIZER_PITCH = 1.12
+
+
+def _write_audio_randomizer(path: Path, wav_relative: str, pitch: float = RANDOMIZER_PITCH) -> None:
+    """Write an AudioStreamRandomizer .tres wrapping one WAV.
+
+    ``wav_relative`` is the WAV path relative to the .tres file (forge
+    outputs use relative paths, P22). ``pitch`` is Godot's random_pitch:
+    each play varies the pitch by up to ±(pitch - 1), so 1.12 gives a
+    ±12% variation that keeps UI blips from sounding machine-identical.
+    """
+    text = (
+        '[gd_resource type="AudioStreamRandomizer" load_steps=2 format=3]\n'
+        "\n"
+        f'[ext_resource type="AudioStreamWAV" path="{wav_relative}" id="1_wav"]\n'
+        "\n"
+        "[resource]\n"
+        f"random_pitch = {pitch}\n"
+        'streams = Array[AudioStream]([ExtResource("1_wav")])\n'
+    )
+    path.write_text(text, encoding="utf-8")
+
+
 def forge_audio_pack(
     brief: str,
     output_root: str | Path | None = None,
@@ -91,8 +120,10 @@ def forge_audio_pack(
     out_dir = resolve_output(output_root, "forge_audio")
     sfx_dir = out_dir / "sfx"
     bgm_dir = out_dir / "bgm"
+    res_dir = out_dir / "resources"
     sfx_dir.mkdir(parents=True, exist_ok=True)
     bgm_dir.mkdir(parents=True, exist_ok=True)
+    res_dir.mkdir(parents=True, exist_ok=True)
 
     sfx_records = [
         synthesize_ui_sfx(kind, sfx_dir / f"ui_{kind}.wav", cfg=c)
@@ -102,12 +133,38 @@ def forge_audio_pack(
         synthesize_bgm_loop(track, bgm_dir / f"{track}.wav", duration_s=8.0, cfg=c)
         for track in (bgm_tracks or list(DEFAULT_BGM))
     ]
+    # M14: one AudioStreamRandomizer per SFX cue, on its named bus. The
+    # forge's default SFX are all UI sounds (ui_tap, ui_confirm, ...), so
+    # they route to the UI bus; a caller-supplied non-UI kind routes to
+    # SFX. BGM loops get no randomizer — random pitch on a loop breaks
+    # its timing and tonality — they route to Music as plain streams.
+    randomizers = []
+    for rec in sfx_records:
+        kind = rec["kind"]
+        bus = "UI" if kind in UI_SFX_KINDS else "SFX"
+        wav_path = Path(rec["path"])
+        rand_path = res_dir / f"ui_{kind}_randomizer.tres"
+        _write_audio_randomizer(rand_path, os.path.relpath(wav_path, res_dir).replace(os.sep, "/"))
+        rec["bus"] = bus
+        rec["randomizer"] = str(rand_path)
+        randomizers.append(
+            {
+                "kind": kind,
+                "bus": bus,
+                "path": str(rand_path),
+                "stream": str(wav_path),
+                "random_pitch": RANDOMIZER_PITCH,
+            }
+        )
+    for rec in bgm_records:
+        rec["bus"] = "Music"
     manifest = {
         "status": "ok",
         "brief": brief,
         "output_dir": str(out_dir),
         "sfx": sfx_records,
         "bgm": bgm_records,
+        "randomizers": randomizers,
         "engines": sorted({r["engine"] for r in sfx_records + bgm_records}),
         "tcs_pack": tcs_generate_pack(out_dir / "tcs_export", cfg=c),
     }
