@@ -1,5 +1,34 @@
 # As Above, So Below. As Within, So Without.
 # The Future Dictates the Past and the Past is Always Present.
+"""Mirror verified CC0/MIT/OFL asset packs into godot4-asset-vault.
+
+Safety model (M5 fix)
+---------------------
+Every pack in ``SPECS`` targets a path that actually exists in this repo
+(see the inventory note on each spec). Packs that were never vendored were
+removed from ``SPECS`` instead of being pointed at invented destinations;
+they are listed in ``REMOVED_SPECS`` below so a future re-add is deliberate.
+
+Destructive behaviour is gated behind ``--force``:
+
+* Default (no flags) and ``--dry-run``: dry run. Nothing is deleted,
+  cloned, or written. For each pack the run reports what *would* happen:
+  an already-present pack is reported as present (a real run with
+  ``--force`` would delete and re-fetch it) and a missing pack is reported
+  with the clone commands that would run. ``THIRD_PARTY_LICENSES.md`` and
+  ``vendor/vendor_manifest.json`` are never written in a dry run.
+* ``--force``: real sync. ``shutil.rmtree(dest)`` runs only in this mode,
+  only for a destination that exists, and only for a destination inside
+  ``vendor/``.
+
+``--dry-run`` and ``--force`` are mutually exclusive. There is no flag
+combination that deletes anything by accident: a bare
+``python3 tools/sync_external_vault.py`` is a dry run.
+
+This tool performs no network access in a dry run. A real sync clones the
+upstream repos listed in ``SPECS``; verify those URLs by hand before
+passing ``--force``.
+"""
 
 from __future__ import annotations
 
@@ -27,6 +56,9 @@ class MirrorSpec:
     sparse_paths: list[str] = field(default_factory=list)
 
 
+# Every target below was verified against the tree on 2026-12-04:
+#   vendor/fonts_tactical/      -- 5.7 MB, 7 OFL families, 42 TTFs
+#   vendor/cc0_topdown/superpowers/ -- top-down-shooter + space-shooter
 SPECS: list[MirrorSpec] = [
     MirrorSpec(
         name="Google Fonts Tactical HUD Set",
@@ -46,56 +78,58 @@ SPECS: list[MirrorSpec] = [
         ],
     ),
     MirrorSpec(
-        name="Free Firearm Sound Library",
-        group="audio",
-        url="https://github.com/buddingmonkey/FreeFirearmsSFXLibrary.git",
-        target_rel="vendor/sfx_firearms",
-        license_name="CC0-1.0",
-        notes="Real firearm recordings (AK-47, AR-15, shotgun, pistol, dry fire, mag loading) in WAV.",
-    ),
-    MirrorSpec(
-        name="Kenney Interface Sounds (WAV)",
-        group="audio",
-        url="https://github.com/Calinou/kenney-interface-sounds.git",
-        target_rel="vendor/sfx_kenney_interface",
-        license_name="CC0-1.0",
-        notes="100 interface SFX losslessly converted to WAV for Godot 4.",
-    ),
-    MirrorSpec(
-        name="Kenney UI Audio (WAV)",
-        group="audio",
-        url="https://github.com/Calinou/kenney-ui-audio.git",
-        target_rel="vendor/sfx_kenney_ui",
-        license_name="CC0-1.0",
-        notes="50 UI click and switch SFX in WAV for Godot 4.",
-    ),
-    MirrorSpec(
-        name="Tabler Icons",
-        group="icons",
-        url="https://github.com/tabler/tabler-icons.git",
-        target_rel="vendor/icons_tabler",
-        license_name="MIT",
-        notes="6,500+ uniform-stroke 24x24 SVG HUD and app icons.",
-        sparse_paths=["icons", "LICENSE"],
-    ),
-    MirrorSpec(
-        name="Lucide Icons",
-        group="icons",
-        url="https://github.com/lucide-icons/lucide.git",
-        target_rel="vendor/icons_lucide",
-        license_name="ISC",
-        notes="2,000+ minimalist SVG icons for HUD and companion apps.",
-        sparse_paths=["icons", "LICENSE"],
-    ),
-    MirrorSpec(
         name="Superpowers Asset Packs",
         group="sprites",
         url="https://github.com/sparklinlabs/superpowers-asset-packs.git",
-        target_rel="vendor/sprites_superpowers",
+        # Was "vendor/sprites_superpowers": that path never existed. The
+        # pack lives at vendor/cc0_topdown/superpowers/ (top-down-shooter
+        # and space-shooter), matching this spec's sparse_paths.
+        target_rel="vendor/cc0_topdown/superpowers",
         license_name="CC0-1.0",
         notes="Top-down shooter and space shooter 2D sprite packs.",
         sparse_paths=["top-down-shooter", "space-shooter", "README.md"],
     ),
+]
+
+
+# Specs removed by the M5 fix (2026-12-04). Each of these pointed at a
+# vendor/ path that never existed, and no copy of the pack exists anywhere
+# else in this tree -- nothing under vendor/ (or elsewhere) holds these
+# assets, and no doc, workflow, or script references them. They were
+# removed rather than re-pointed: inventing a destination for a pack that
+# was never vendored would repeat the original bug. To re-add one, vendor
+# the pack first, then add a MirrorSpec whose target_rel is the real path.
+REMOVED_SPECS: list[dict[str, str]] = [
+    {
+        "name": "Free Firearm Sound Library",
+        "old_target": "vendor/sfx_firearms",
+        "reason": "Never vendored: no sfx_firearms (or any firearm SFX) anywhere in the tree.",
+    },
+    {
+        "name": "Kenney Interface Sounds (WAV)",
+        "old_target": "vendor/sfx_kenney_interface",
+        "reason": "Never vendored: no Kenney interface sounds anywhere in the tree.",
+    },
+    {
+        "name": "Kenney UI Audio (WAV)",
+        "old_target": "vendor/sfx_kenney_ui",
+        "reason": "Never vendored: no Kenney UI audio anywhere in the tree.",
+    },
+    {
+        "name": "Tabler Icons",
+        "old_target": "vendor/icons_tabler",
+        "reason": "Never vendored: no Tabler icons anywhere in the tree.",
+    },
+    {
+        "name": "Lucide Icons",
+        "old_target": "vendor/icons_lucide",
+        "reason": "Never vendored: no Lucide icons anywhere in the tree.",
+    },
+    {
+        "name": "plinkfx Procedural Tactical SFX",
+        "old_target": "vendor/sfx_plinkfx",
+        "reason": "Never vendored: no plinkfx output anywhere in the tree; the old run_plinkfx() generated into a nonexistent path.",
+    },
 ]
 
 
@@ -110,22 +144,57 @@ def run_cmd(cmd: list[str], cwd: Path | None = None, dry_run: bool = False) -> s
 
 def sync_repo(spec: MirrorSpec, dry_run: bool = False) -> dict:
     dest = ROOT / spec.target_rel
-    if dest.exists() and not dry_run:
+    # Belt and braces: a sync target must live inside vendor/. A spec that
+    # escapes it is a bug, not something to delete-and-clone over.
+    if VENDOR_DIR not in dest.parents:
+        raise ValueError(f"Refusing to sync {spec.name}: target {spec.target_rel} is outside vendor/")
+
+    if dry_run:
+        # Dry run is a strict no-op: no rmtree, no mkdir, no clone, no
+        # writes. Report what a --force run would do instead.
+        if dest.exists():
+            print(
+                f"[dry-run] {spec.name}: already present at {spec.target_rel} -- "
+                "no change. (A --force run would delete it and re-clone.)"
+            )
+            commit = "already-present"
+        else:
+            print(f"[dry-run] {spec.name}: missing at {spec.target_rel} -- would clone {spec.url}")
+            if spec.sparse_paths:
+                run_cmd(
+                    ["git", "clone", "--depth", "1", "--filter=blob:none", "--sparse", spec.url, str(dest)],
+                    dry_run=True,
+                )
+                run_cmd(["git", "-C", str(dest), "sparse-checkout", "set", *spec.sparse_paths], dry_run=True)
+            else:
+                run_cmd(["git", "clone", "--depth", "1", spec.url, str(dest)], dry_run=True)
+            commit = "dry-run"
+        return {
+            "name": spec.name,
+            "group": spec.group,
+            "url": spec.url,
+            "path": spec.target_rel,
+            "license": spec.license_name,
+            "commit": commit,
+            "notes": spec.notes,
+        }
+
+    # Real sync: only reachable with --force (see main()).
+    if dest.exists():
+        print(f"[force] Deleting existing {spec.target_rel} before re-clone.")
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     if spec.sparse_paths:
-        run_cmd(["git", "clone", "--depth", "1", "--filter=blob:none", "--sparse", spec.url, str(dest)], dry_run=dry_run)
-        run_cmd(["git", "-C", str(dest), "sparse-checkout", "set", *spec.sparse_paths], dry_run=dry_run)
+        run_cmd(["git", "clone", "--depth", "1", "--filter=blob:none", "--sparse", spec.url, str(dest)])
+        run_cmd(["git", "-C", str(dest), "sparse-checkout", "set", *spec.sparse_paths])
     else:
-        run_cmd(["git", "clone", "--depth", "1", spec.url, str(dest)], dry_run=dry_run)
+        run_cmd(["git", "clone", "--depth", "1", spec.url, str(dest)])
 
-    commit_sha = "dry-run"
-    if not dry_run:
-        commit_sha = run_cmd(["git", "-C", str(dest), "rev-parse", "--short", "HEAD"])
-        git_dir = dest / ".git"
-        if git_dir.exists():
-            shutil.rmtree(git_dir)
+    commit_sha = run_cmd(["git", "-C", str(dest), "rev-parse", "--short", "HEAD"])
+    git_dir = dest / ".git"
+    if git_dir.exists():
+        shutil.rmtree(git_dir)
 
     return {
         "name": spec.name,
@@ -135,23 +204,6 @@ def sync_repo(spec: MirrorSpec, dry_run: bool = False) -> dict:
         "license": spec.license_name,
         "commit": commit_sha,
         "notes": spec.notes,
-    }
-
-
-def run_plinkfx(dry_run: bool = False) -> dict | None:
-    out_dir = ROOT / "vendor/sfx_plinkfx"
-    if shutil.which("npx") is None and not dry_run:
-        print("Skipping plinkfx: npx not found on PATH.")
-        return None
-    run_cmd(["npx", "--yes", "plinkfx", "export", "--out", str(out_dir), "--format", "wav"], dry_run=dry_run)
-    return {
-        "name": "plinkfx Procedural Tactical SFX",
-        "group": "plinkfx",
-        "url": "https://github.com/maximilianfeix/plinkfx",
-        "path": "vendor/sfx_plinkfx",
-        "license": "CC0-1.0 (audio) / MIT (code)",
-        "commit": "npx-latest",
-        "notes": "Deterministic BS.1770 loudness-matched WAV SFX generated via plinkfx CLI.",
     }
 
 
@@ -182,24 +234,34 @@ def write_licenses_and_manifest(records: list[dict], dry_run: bool = False) -> N
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Mirror verified CC0/MIT/OFL asset packs into godot4-asset-vault.")
-    parser.add_argument("--dry-run", action="store_true", help="Print commands without cloning or writing files.")
-    parser.add_argument("--only", nargs="*", choices=["fonts", "audio", "icons", "sprites", "plinkfx"], help="Filter sync groups.")
+    parser = argparse.ArgumentParser(
+        description="Mirror verified CC0/MIT/OFL asset packs into godot4-asset-vault.",
+        epilog="Default (no flags) is a dry run: nothing is deleted, cloned, or written. Pass --force to perform a real sync.",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Print what would change without changing anything (this is also the default).")
+    mode.add_argument(
+        "--force",
+        action="store_true",
+        help="Perform the real sync. This is the ONLY mode that deletes existing pack directories and clones upstream repos.",
+    )
+    parser.add_argument("--only", nargs="*", choices=["fonts", "sprites"], help="Filter sync groups.")
     args = parser.parse_args()
 
-    selected = set(args.only) if args.only else {"fonts", "audio", "icons", "sprites", "plinkfx"}
+    # --force is the sole opt-in to the destructive path. Anything else --
+    # bare invocation included -- is a dry run.
+    dry_run = not args.force
+    if dry_run:
+        print("DRY RUN -- no files will be deleted, cloned, or written. Pass --force to perform the sync.")
+
+    selected = set(args.only) if args.only else {"fonts", "sprites"}
     records: list[dict] = []
 
     for spec in SPECS:
         if spec.group in selected:
-            records.append(sync_repo(spec, dry_run=args.dry_run))
+            records.append(sync_repo(spec, dry_run=dry_run))
 
-    if "plinkfx" in selected:
-        pl = run_plinkfx(dry_run=args.dry_run)
-        if pl is not None:
-            records.append(pl)
-
-    write_licenses_and_manifest(records, dry_run=args.dry_run)
+    write_licenses_and_manifest(records, dry_run=dry_run)
     print(f"Sync complete ({len(records)} packs processed).")
     return 0
 
