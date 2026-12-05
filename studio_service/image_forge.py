@@ -658,7 +658,12 @@ def forge_backgrounds(
         name = slugify(spec.get("name", f"background_{idx}"))
         w = min(2560, max(256, int(spec.get("width", 1080))))
         h = min(2560, max(256, int(spec.get("height", 1920))))
-        final_seed = (seed if seed is not None else 1000 + idx) + idx
+        # m13/P45: the per-background seed is the base seed plus the
+        # index, added ONCE. The old form added idx twice on the
+        # default path — (1000 + idx) + idx — so the default seeds
+        # were 1000, 1002, 1004, 1006 instead of 1000..1003. An
+        # explicit seed was already base + idx and is unchanged.
+        final_seed = (seed if seed is not None else 1000) + idx
         gen = generate_image(
             prompt=f"{spec.get('prompt', name.replace('_', ' '))} background, {brief}",
             output_path=out_dir / f"{name}.png",

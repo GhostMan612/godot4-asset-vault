@@ -46,6 +46,14 @@ from studio_service.image_utils import slugify
 # above any real render (10 min of 44.1 kHz mono 16-bit is ~50 MiB).
 MAX_TCS_REST_BYTES = 128 * 1024 * 1024
 
+# The audio-source list, in the order the forge tries them (m12/P45):
+# direct DAW IPC, MCP over HTTP, MCP over stdio, TCS REST, then the
+# local NumPy LUFS synth fallback. This is the single source of truth
+# — forge_status reports this constant, and docs/FORGE_MCP.md states
+# the same order in prose. (request_tcs_audio tries the three TCS
+# transports via one MCP function that does HTTP first, then stdio.)
+AUDIO_SOURCES = ("tcs_daw_ipc", "tcs_mcp_http", "tcs_mcp_stdio", "tcs_rest", "numpy_lufs_synth")
+
 # Correct TCS MCP tool names (from mcp/daw_mcp_server.py). This is the
 # category registry: request_tcs_audio rejects any category not in
 # this map (M24) instead of routing it to an arbitrary first tool.

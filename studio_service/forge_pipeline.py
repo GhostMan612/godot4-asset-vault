@@ -43,7 +43,7 @@ from studio_service.image_forge import (
     resolve_output,
     sha256_of,
 )
-from studio_service.tcs_audio_bridge import probe_tcs, tcs_generate_pack
+from studio_service.tcs_audio_bridge import AUDIO_SOURCES, probe_tcs, tcs_generate_pack
 
 DEFAULT_SFX = ("tap", "swipe", "confirm", "back", "error", "unlock")
 DEFAULT_BGM = ("title_theme", "menu_ambient", "gameplay_bgm")
@@ -97,14 +97,32 @@ def forge_status(cfg: FoundryConfig | None = None) -> dict:
         },
         "image_backends": {name: _backend_available(name, c) for name in ("comfyui", "api", "diffusers", "procedural")},
         "image_backend_selected": auto_backend,
-        "audio_sources": ["tcs_daw_ipc", "tcs_mcp_http", "tcs_mcp_stdio", "tcs_rest", "numpy_lufs_synth"],
+        "audio_sources": list(AUDIO_SOURCES),
     }
 
 
 def forge_plan(brief: str, app_name: str = "SovereignApp", genre: str = "tactical", cfg: FoundryConfig | None = None) -> dict:
     c = cfg or FoundryConfig()
     plan = plan_assets(brief, app_name, genre, cfg=c)
-    return {"status": "ok", "plan": plan, "planned_asset_count": sum(len(plan[k]) for k in ("sprites", "backgrounds", "splash", "ui")) + len(DEFAULT_SFX) + len(DEFAULT_BGM)}
+    # m18/P45: this is a count of planned DELIVERABLES, not files.
+    # forge_full builds at most the first 4 sprites, every planned
+    # background/splash/UI item, the default SFX + BGM tracks, and —
+    # under the forge_full defaults — the forge manifest, the ZIP, and
+    # the Play Store package. It never equals manifest["artifact_count"]:
+    # that counts files on disk, and one plan item yields many files
+    # (a sprite package alone is sheet + normal + spec + frames + .tres
+    # + manifest). The old formula omitted the manifest, the ZIP, and
+    # the Play Store package, and counted uncapped sprites.
+    planned = (
+        min(len(plan["sprites"]), 4)
+        + len(plan["backgrounds"])
+        + len(plan["splash"])
+        + len(plan["ui"])
+        + len(DEFAULT_SFX)
+        + len(DEFAULT_BGM)
+        + 3  # forge manifest + ZIP + Play Store package
+    )
+    return {"status": "ok", "plan": plan, "planned_asset_count": planned}
 
 
 # M14: an AudioStreamRandomizer has no bus property — the bus lives on the

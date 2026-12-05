@@ -23,8 +23,8 @@
       "path": "tacplanshooter_hd",
       "description": "TacPlanShooter HD 2.5D pack: CanvasTexture / TileSet / SpriteFrames resources, 8-direction unit atlases, screens and shaders. Android launcher icons (android_icons/) and splash screens (screens/) are the canonical sets for the game's Android export, consumed downstream by the game repo (byte-identical copies vendored in TacPlanShooter) \u2014 no vault tool reads them.",
       "files": 77,
-      "bytes": 33191764,
-      "sha256": "3038b312e46915e9fda19f440f6e54cdd84749957e888ad3ac6ec4ea5321039e",
+      "bytes": 33191687,
+      "sha256": "7292c214c77e8ad5ca70ab3c1fa8a7f207031f0dab04380f2e6c1c72bbc2b1ad",
       "provenance": "Pre-existing sheet art + generated .tres resources; per-pack manifests in manifest_25d_hd.json and units_8dir_manifest.json.",
       "provenance_ref": "PROVENANCE.md (HD 2.5D packs), manifest_25d_hd.json",
       "regenerate": [

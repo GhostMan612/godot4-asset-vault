@@ -14,6 +14,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 import numpy as np
 from PIL import Image, ImageDraw
@@ -40,6 +41,11 @@ MIPMAP_SIZES = {
     "mipmap-xxhdpi": 144,
     "mipmap-xxxhdpi": 192,
 }
+
+# Play Store short-description maximum (m19/P45): the tagline — the
+# default from the brief and any LLM-provided one — is clamped to
+# this, never to the old 72.
+TAGLINE_MAX_CHARS = 80
 
 PLAY_STORE_SPECS = {
     "play_store/app_icon_512.png": (512, 512, "RGBA"),
@@ -202,7 +208,9 @@ def expand_brief_via_local_llm(app_name: str, genre: str, brief: str, cfg: Found
         "accent": "#E6A23C",
         "highlight": "#4FD1C5",
         "mood": genre or "dark tactical",
-        "tagline": brief[:72] if brief else f"{app_name} — Android Edition",
+        # m19/P45: the Play Store short description allows 80 chars;
+        # the old 72-char cut threw away 8 legal characters.
+        "tagline": brief[:TAGLINE_MAX_CHARS] if brief else f"{app_name} — Android Edition",
         "source": "default",
     }
     content = _ollama_chat(
@@ -229,7 +237,74 @@ def expand_brief_via_local_llm(app_name: str, genre: str, brief: str, cfg: Found
             # Loud failure: the palette stays deterministic, but the
             # manifest records that the LLM output was unusable (M28).
             default_palette["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}:json_parse_failed"
+    # m19/P45: the LLM is asked for max 60 chars but can return more;
+    # clamp its tagline to the Play 80-char max like the default.
+    default_palette["tagline"] = default_palette["tagline"][:TAGLINE_MAX_CHARS]
     return default_palette
+
+
+def _sanitize_svg(svg_text: str) -> str | None:
+    """Strip an LLM-supplied SVG down to safe static geometry (m26/P45).
+
+    The emblem prompt asks for a plain geometric mark, but the model
+    can emit anything — ``<script>``, ``<foreignObject>``,
+    ``onload``/``onclick`` handlers, external ``<image href>`` loads,
+    ``<iframe>``/``<object>`` embeds. The file is written to disk and
+    may later be opened in a browser or editor, so it is parsed and
+    rebuilt from an allowlist before anything is written: only static
+    shape/gradient elements survive, only presentation attributes
+    survive, event-handler attributes (``on*``) are dropped, and
+    ``href``/``xlink:href`` survive only as same-document fragment
+    references (``#id``). Returns the sanitized SVG text, or ``None``
+    when the input is unparseable or its root is not ``<svg>`` — the
+    caller then falls back to the procedural emblem without writing.
+    """
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return None
+    if root.tag.split("}")[-1].lower() != "svg":
+        return None
+    # All compared lowercased (SVG element names are case-sensitive in
+    # XML but the allowlist is matched case-insensitively for safety).
+    allowed_elements = {
+        "svg", "g", "defs", "title", "desc", "path", "rect", "circle",
+        "ellipse", "line", "polyline", "polygon", "lineargradient",
+        "radialgradient", "stop", "use", "clippath", "mask", "pattern",
+    }
+    allowed_attrs = {
+        "id", "class", "viewBox", "width", "height", "xmlns",
+        "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+        "d", "points", "fill", "fill-opacity", "fill-rule", "stroke",
+        "stroke-width", "stroke-opacity", "stroke-linecap",
+        "stroke-linejoin", "stroke-dasharray", "opacity", "transform",
+        "gradientUnits", "gradientTransform", "offset", "stop-color",
+        "stop-opacity", "spreadMethod", "clip-path", "mask",
+        "patternUnits", "patternTransform", "preserveAspectRatio",
+    }
+    for elem in root.iter():
+        for attr in list(elem.attrib):
+            name = attr.split("}")[-1]
+            if name.lower().startswith("on"):
+                del elem.attrib[attr]
+            elif name == "href":
+                if not elem.attrib[attr].startswith("#"):
+                    del elem.attrib[attr]
+            elif name not in allowed_attrs:
+                del elem.attrib[attr]
+    # Prune disallowed elements recursively (removing while iterating
+    # is unsafe, so recurse over a snapshot of each element's children).
+    def _prune(elem: ET.Element) -> None:
+        for child in list(elem):
+            if child.tag.split("}")[-1].lower() not in allowed_elements:
+                elem.remove(child)
+            else:
+                _prune(child)
+
+    _prune(root)
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    return ET.tostring(root, encoding="unicode")
 
 
 def generate_svg_emblem_via_ollama(
@@ -256,7 +331,12 @@ def generate_svg_emblem_via_ollama(
     match = re.search(r"<svg\b[^>]*>.*?</svg>", content, flags=re.DOTALL | re.IGNORECASE)
     if not match:
         return None, "procedural"
-    svg_text = match.group(0)
+    # m26/P45: never write LLM-supplied markup verbatim — sanitize to
+    # static geometry first; unparseable or non-<svg> input falls back
+    # to the procedural emblem without writing anything.
+    svg_text = _sanitize_svg(match.group(0))
+    if svg_text is None:
+        return None, "procedural"
     svg_out_path.parent.mkdir(parents=True, exist_ok=True)
     svg_out_path.write_text(svg_text, encoding="utf-8")
 

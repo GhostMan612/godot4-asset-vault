@@ -1,10 +1,9 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=2 format=3]
 
-[ext_resource type="Shader" path="../shaders/palette_swap.gdshader" id="1"]
-[ext_resource type="Script" path="../scripts/modular_operative.gd" id="2"]
+[ext_resource type="Script" path="../scripts/modular_operative.gd" id="1"]
 
 [node name="ModularOperative" type="Node2D"]
-script = ExtResource("2")
+script = ExtResource("1")
 
 [node name="BodyLayer" type="Sprite2D" parent="."]
 
@@ -15,4 +14,3 @@ script = ExtResource("2")
 [node name="WeaponLayer" type="Sprite2D" parent="."]
 
 [node name="SquadRingLayer" type="Sprite2D" parent="."]
-
