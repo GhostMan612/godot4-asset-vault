@@ -41,7 +41,7 @@ The default model is `qwen3.5:4b`. CPU inference needs a generous timeout
   "mcpServers": {
     "vault-audio": {
       "command": "python",
-      "args": ["C:/godot4-asset-vault/tools/audio_studio_mcp_server.py"]
+      "args": ["/path/to/godot4-asset-vault/tools/audio_studio_mcp_server.py"]
     }
   }
 }
