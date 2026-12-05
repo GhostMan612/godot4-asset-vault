@@ -61,7 +61,8 @@ def _public_config(cfg: FoundryConfig) -> dict:
     out: dict = {}
     for key, value in raw.items():
         if key in ("venv_hub_dir", "ollama_models_dir", "tcs_repo_dir"):
-            out[f"{key}_exists"] = Path(value).exists()
+            # Guard the empty string: Path("").exists() is True.
+            out[f"{key}_exists"] = bool(value) and Path(value).exists()
         elif key in ("ollama_url", "tcs_api_url", "comfyui_url"):
             continue
         elif key == "vault_api_key":
@@ -87,6 +88,7 @@ def forge_status(cfg: FoundryConfig | None = None) -> dict:
         "status": "ok",
         "config": _public_config(c),
         "paths": env["paths"],
+        "warnings": env["warnings"],
         "services": env["services"],
         "tcs": {
             "daw_ipc_online": tcs["tcs_daw_ipc_online"],

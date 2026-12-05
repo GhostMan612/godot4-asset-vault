@@ -16,7 +16,7 @@ godot4-asset-vault forge
       |-- Toxic Creationz Studio  -> DAW IPC 9450 / MCP / REST -> NumPy LUFS fallback
       |-- deterministic packers   -> chroma key, atlas, normal/spec, SpriteFrames, WAV
       v
-C:\godot4-asset-vault\generated_bundles\  (gitignored)
+generated_bundles/  (gitignored, under the vault checkout)
 ```
 
 ## 1. Attach from any repo (stdio — canonical MCP)
@@ -28,11 +28,11 @@ Add this to your MCP client config (Claude Desktop, OpenCode, Cursor, etc.):
   "mcpServers": {
     "asset-forge": {
       "command": "python",
-      "args": ["C:/godot4-asset-vault/tools/audio_studio_mcp_server.py"],
+      "args": ["/path/to/godot4-asset-vault/tools/audio_studio_mcp_server.py"],
       "env": {
         "LOCAL_LLM_URL": "http://127.0.0.1:11450",
         "LOCAL_LLM_MODEL": "qwen3.5:4b",
-        "OLLAMA_MODELS": "D:\\ollama\\models"
+        "OLLAMA_MODELS": "/path/to/ollama/models"
       }
     }
   }
@@ -112,7 +112,7 @@ Result highlights:
   "sprite_count": 3,
   "audio_engines": ["numpy_lufs_synth"],
   "artifact_count": 90,
-  "zip_path": "C:\\godot4-asset-vault\\generated_bundles\\sovereign_archive_forge_pack.zip",
+  "zip_path": "generated_bundles/sovereign_archive_forge_pack.zip",
   "zip_sha256": "..."
 }
 ```
@@ -198,15 +198,24 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | --- | --- | --- |
 | `LOCAL_LLM_URL` | `http://127.0.0.1:11450` | Ollama endpoint |
 | `LOCAL_LLM_MODEL` | `qwen3.5:4b` | installed local model |
-| `OLLAMA_MODELS` | `D:\ollama\models` | model storage |
+| `OLLAMA_MODELS` | unset on Linux/macOS; `D:\ollama\models` on Windows | model storage |
 | `COMFYUI_URL` / `COMFYUI_CHECKPOINT` | `...:8188` / SDXL | diffusion backend |
 | `IMAGE_API_URL` / `IMAGE_API_KEY` / `IMAGE_API_MODEL` | unset | cloud image API |
 | `LOCAL_DIFFUSERS_MODEL` | `stabilityai/sdxl-turbo` | local diffusion |
+| `TCS_REPO_DIR` | unset on Linux/macOS; `C:\Toxic Creationz Studio` on Windows | TCS repo for MCP stdio |
 | `TCS_API_URL` | `http://127.0.0.1:8000` | TCS REST |
 | `TCS_DAW_HOST` / `TCS_DAW_PORT` | `127.0.0.1` / `9450` | DAW IPC |
 | `VAULT_API_HOST` / `VAULT_API_PORT` | `127.0.0.1` / `8787` | REST forge |
 | `VAULT_API_KEY` | unset (no auth) | REST forge API key (401 without it) |
-| `VENV_HUB_DIR` | `C:\venv-hub` | shared Python env |
+| `VENV_HUB_DIR` | unset on Linux/macOS; `C:\venv-hub` on Windows | shared Python env |
+
+**Platform defaults (G2).** The three path settings above (`OLLAMA_MODELS`,
+`VENV_HUB_DIR`, `TCS_REPO_DIR`) keep their Windows defaults on Windows only;
+on Linux/macOS they default to unset. An unset or missing path is not
+silent: `python studio_service/foundry_config.py --check` prints a
+`warnings` list (also surfaced by `forge_status`, with no paths — the
+strings name the field, not the directory), and `forge_status` reports
+each path only as a `*_exists` boolean.
 
 ## 7. Design rule
 
