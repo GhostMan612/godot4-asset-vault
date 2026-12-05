@@ -731,6 +731,60 @@ TACTICAL_THEME_COLORS = {
     "font_pressed_color": "1, 0.701961, 0, 1",
     "label_color": "0.862745, 0.894118, 0.929412, 1",
 }
+def write_shader_materials() -> list[dict]:
+    """Write one ShaderMaterial .tres per bootstrap shader (M16).
+
+    A .gdshader with no ShaderMaterial or scene referencing it is dead
+    art. Each material references its shader by a path relative to the
+    .tres file (P22 convention) and sets only the parameters that have
+    no usable shader default — every other uniform keeps the default
+    declared in the shader. The one parameter that MUST be set is
+    fog_of_war's noise_tex: the shader declares the sampler with no
+    default and nothing ever sets it, so the noise term degenerates to
+    flat fog; it is wired to the fog_noise_256.png bootstrap already
+    generates (make_fog_noise, seeded + tileable).
+    """
+    out = []
+    materials_dir = ROOT / "tacplanshooter/materials"
+    materials_dir.mkdir(parents=True, exist_ok=True)
+    for fname in (
+        "tactical_fog_of_war.gdshader",
+        "tactical_hit_flash.gdshader",
+        "tactical_blueprint_grid.gdshader",
+        "tactical_selection_pulse.gdshader",
+    ):
+        stem = fname.removesuffix(".gdshader")
+        if stem == "tactical_fog_of_war":
+            tres = (
+                '[gd_resource type="ShaderMaterial" load_steps=3 format=3]\n'
+                "\n"
+                f'[ext_resource type="Shader" path="../shaders/{fname}" id="1_shader"]\n'
+                '[ext_resource type="Texture2D" path="../textures/fog_noise_256.png" id="2_noise"]\n'
+                "\n"
+                "[resource]\n"
+                'shader = ExtResource("1_shader")\n'
+                'shader_parameter/noise_tex = ExtResource("2_noise")\n'
+            )
+        else:
+            tres = (
+                '[gd_resource type="ShaderMaterial" load_steps=2 format=3]\n'
+                "\n"
+                f'[ext_resource type="Shader" path="../shaders/{fname}" id="1_shader"]\n'
+                "\n"
+                "[resource]\n"
+                'shader = ExtResource("1_shader")\n'
+            )
+        (materials_dir / f"{stem}_material.tres").write_text(tres, encoding="utf-8")
+        out.append(
+            {
+                "path": f"tacplanshooter/materials/{stem}_material.tres",
+                "category": "shader_material",
+                "shader": f"tacplanshooter/shaders/{fname}",
+            }
+        )
+    return out
+
+
 
 
 def build_theme_tres(colors: dict | None = None, panel_texture: str | None = None) -> str:
@@ -1088,6 +1142,7 @@ def main() -> None:
     entries.extend(write_godot_resources())
     entries.append(write_theme())
     entries.extend(write_shaders())
+    entries.extend(write_shader_materials())
     entries.extend(generate_sfx())
     write_manifest(entries)
     print(f"Generated {len(entries)} assets cleanly in {ROOT}")

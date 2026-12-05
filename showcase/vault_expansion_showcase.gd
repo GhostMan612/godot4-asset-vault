@@ -24,6 +24,24 @@ const PG_TOKENS: Array[String] = [
 	"monster_astral_hound",
 ]
 
+# M16: one ShaderMaterial per .gdshader in the repo. The preview texture
+# is the shared operators sheet — sprite shaders tint/swap it, overlay
+# shaders (fog, grid, pulse, cone, flicker) draw over it.
+const SHADER_MATERIALS: Array[Dictionary] = [
+	{"name": "tactical_fog_of_war", "path": "res://tacplanshooter/materials/tactical_fog_of_war_material.tres"},
+	{"name": "tactical_hit_flash", "path": "res://tacplanshooter/materials/tactical_hit_flash_material.tres"},
+	{"name": "tactical_blueprint_grid", "path": "res://tacplanshooter/materials/tactical_blueprint_grid_material.tres"},
+	{"name": "tactical_selection_pulse", "path": "res://tacplanshooter/materials/tactical_selection_pulse_material.tres"},
+	{"name": "palette_swap", "path": "res://tacplanshooter_hd/materials/palette_swap_material.tres"},
+	{"name": "tactical_25d_atmosphere", "path": "res://tacplanshooter_hd/materials/tactical_25d_atmosphere_material.tres"},
+	{"name": "tactical_25d_wall_ao", "path": "res://tacplanshooter_hd/materials/tactical_25d_wall_ao_material.tres"},
+	{"name": "tactical_emissive_glow", "path": "res://tacplanshooter_hd/materials/tactical_emissive_glow_material.tres"},
+	{"name": "tactical_flashlight_cone", "path": "res://tacplanshooter_hd/materials/tactical_flashlight_cone_material.tres"},
+	{"name": "archive_lantern_flicker", "path": "res://sovereign_nodes_hd/materials/archive_lantern_flicker_material.tres"},
+	{"name": "temporal_fracture_glitch", "path": "res://sovereign_nodes_hd/materials/temporal_fracture_glitch_material.tres"},
+	{"name": "warrant_seal_pulse", "path": "res://sovereign_nodes_hd/materials/warrant_seal_pulse_material.tres"},
+]
+
 var _sn_sprites: Array[AnimatedSprite2D] = []
 var _sn_anim_state: StringName = &"walk"
 var _tps_camera_pivot: Node3D = null
@@ -51,6 +69,7 @@ func _ready() -> void:
 	tabs.add_child(_build_tacplanshooter_tab())
 	tabs.add_child(_build_pathfinder_god_tab())
 	tabs.add_child(_build_audio_tab())
+	tabs.add_child(_build_shaders_tab())
 
 func _process(delta: float) -> void:
 	if _tps_camera_pivot == null or _tps_camera == null:
@@ -259,6 +278,54 @@ func _play_cue(reg: GDScript, id: StringName, cue: Dictionary) -> void:
 	else:
 		_audio_player.bus = "Master"
 	_audio_player.play()
+
+func _build_shaders_tab() -> Control:
+	# M16: every .gdshader in the repo has a ShaderMaterial .tres; this
+	# tab is the runtime consumer — each material is loaded and applied
+	# to a preview of the shared operators sheet.
+	var root := VBoxContainer.new()
+	root.name = "Shader Library"
+
+	var title := Label.new()
+	title.text = "Shader library - one ShaderMaterial per .gdshader (M16)"
+	root.add_child(title)
+
+	var tex_path := "res://tacplanshooter/sprites/operators_sheet.png"
+	if not ResourceLoader.exists(tex_path):
+		var missing := Label.new()
+		missing.text = "Run tools/bootstrap_vault.py"
+		root.add_child(missing)
+		return root
+	var preview_tex := load(tex_path) as Texture2D
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+
+	for entry in SHADER_MATERIALS:
+		var row := HBoxContainer.new()
+		var label := Label.new()
+		label.text = String(entry["name"])
+		label.custom_minimum_size = Vector2(280.0, 0.0)
+		row.add_child(label)
+		var mat_path := String(entry["path"])
+		if ResourceLoader.exists(mat_path):
+			var preview := TextureRect.new()
+			preview.texture = preview_tex
+			preview.material = load(mat_path) as ShaderMaterial
+			preview.custom_minimum_size = Vector2(320.0, 180.0)
+			preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			row.add_child(preview)
+		else:
+			var missing_mat := Label.new()
+			missing_mat.text = "Missing: %s (run tools/bootstrap_vault.py)" % mat_path
+			row.add_child(missing_mat)
+		list.add_child(row)
+	return root
 
 func _build_pathfinder_god_tab() -> Control:
 	var scroll := ScrollContainer.new()

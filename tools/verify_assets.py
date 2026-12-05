@@ -401,6 +401,88 @@ class Verifier:
                         f"{json_path}: {value!r} does not exist",
                     )
 
+    def check_shader_wiring(self):
+        """M16 gate: every .gdshader must be referenced by a ShaderMaterial
+        .tres, a scene, or a script; every ShaderMaterial's shader path
+        must resolve; every shader_parameter that points at an
+        ext_resource must point at an existing file; and fog_of_war's
+        material must set noise_tex — a sampler with no default and no
+        setter degenerates to flat fog.
+        """
+        import re
+
+        ext_re = re.compile(r'\[ext_resource[^]]*path="([^"]+)" id="([^"]+)"\]')
+        param_re = re.compile(r'shader_parameter/(\w+) = ExtResource\("([^"]+)"\)')
+        name_re = re.compile(r"([\w./-]+\.gdshader)")
+        shaders = {p.resolve() for p in self.root.rglob("*.gdshader") if ".git" not in p.parts}
+        referenced: dict = {s: [] for s in shaders}
+
+        def resolve_against(base: Path, value: str):
+            if value.startswith("res://"):
+                return self.resolve_res(value)
+            return (base / value).resolve()
+
+        for path in sorted(self.root.rglob("*.tres")):
+            if ".git" in path.parts:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="strict")
+            except (OSError, UnicodeDecodeError):
+                continue
+            ids = {m.group(2): m.group(1) for m in ext_re.finditer(text)}
+            for shader_path in [v for v in ids.values() if v.endswith(".gdshader")]:
+                target = resolve_against(path.parent, shader_path)
+                if target in referenced:
+                    referenced[target].append(path)
+                else:
+                    self.fail("SHADER_WIRING", path, None,
+                              f"ShaderMaterial references unknown shader {shader_path!r}")
+            for pm in param_re.finditer(text):
+                pname, pid = pm.group(1), pm.group(2)
+                ref = ids.get(pid)
+                if ref is None:
+                    self.fail("SHADER_WIRING", path, None,
+                              f"shader_parameter/{pname} references unknown ext_resource id {pid!r}")
+                elif not resolve_against(path.parent, ref).exists():
+                    self.fail("SHADER_WIRING", path, None,
+                              f"shader_parameter/{pname} points at missing file {ref!r}")
+        # Scenes and scripts may reference shaders too
+        # (modular_operative.tscn + .gd -> palette_swap).
+        for suffix in ("*.tscn", "*.gd"):
+            for path in sorted(self.root.rglob(suffix)):
+                if ".git" in path.parts:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8", errors="strict")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                for m in name_re.finditer(text):
+                    value = m.group(1)
+                    hit = next(
+                        (c for c in (resolve_against(path.parent, value), self.root / value)
+                         if c in referenced),
+                        None,
+                    )
+                    if hit is None:
+                        hit = next((s for s in shaders if s.as_posix().endswith(value)), None)
+                    if hit is not None and path not in referenced[hit]:
+                        referenced[hit].append(path)
+        for shader, refs in sorted(referenced.items()):
+            if not refs:
+                self.fail("SHADER_WIRING", shader, None,
+                          "no ShaderMaterial .tres, scene, or script references this shader")
+        fog = next((s for s in shaders if s.name == "tactical_fog_of_war.gdshader"), None)
+        if fog is not None:
+            fog_mats = [r for r in referenced.get(fog, []) if r.suffix == ".tres"]
+            if not fog_mats:
+                self.fail("SHADER_WIRING", fog, None,
+                          "fog_of_war has no ShaderMaterial; its noise_tex sampler has no default")
+            for mat in fog_mats:
+                text = mat.read_text(encoding="utf-8", errors="strict")
+                if "shader_parameter/noise_tex" not in text:
+                    self.fail("SHADER_WIRING", mat, None,
+                              "fog_of_war material must set shader_parameter/noise_tex")
+
     def check_gd_color_bytes(self):
         """M10 gate: Color(0x..) takes 0.0-1.0 floats, so byte values
         render blown-out HDR. 0-255 colors must use Color8()."""
@@ -450,6 +532,7 @@ class Verifier:
         self.check_manifests()
         self.check_provenance()
         self.check_gd_color_bytes()
+        self.check_shader_wiring()
         self.import_sidecar_info()
         for kind, rel, line, message in sorted(self.findings):
             loc = f"{rel}:{line}" if line is not None else rel
