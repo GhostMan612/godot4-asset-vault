@@ -19,6 +19,12 @@ ROSTER = [
     ("graver", "enemies", "graver_anim_raw.jpg", 7.0, 9.0),
     ("obituary_wailer", "enemies", "obituary_wailer_anim_raw.jpg", 8.0, 10.0),
     ("contract_breacher", "enemies", "contract_breacher_anim_raw.jpg", 6.0, 10.0),
+    # Grand Censor (M17): no raw file exists in sovereign_nodes_hd/raw/ --
+    # the sheet PNGs under sprites/bosses/ are pre-existing hand-authored
+    # art, so main() writes only the canvas_tex / sprite_frames .tres
+    # files for this entry. Walk 6.0 / attack 10.0 are transcribed from
+    # the committed resources/bosses/grand_censor_sprite_frames.tres.
+    ("grand_censor", "bosses", None, 6.0, 10.0),
 ]
 
 
@@ -171,15 +177,25 @@ animations = [{{
 def main() -> int:
     processed = 0
     for name, category, raw_filename, walk_fps, attack_fps in ROSTER:
+        res_dir = PACK_DIR / "resources" / category
+        res_dir.mkdir(parents=True, exist_ok=True)
+
+        if raw_filename is None:
+            # No raw art for this entry (Grand Censor): the sheet PNGs are
+            # pre-existing, so only the .tres resources are generated.
+            write_canvas_texture(res_dir, category, name)
+            write_sprite_frames(res_dir, category, name, walk_fps, attack_fps)
+            print(f"PACKED (tres-only, no raw): {category}/{name}")
+            processed += 1
+            continue
+
         raw_path = RAW_DIR / raw_filename
         if not raw_path.exists():
             print(f"MISSING: {raw_path}", file=sys.stderr)
             continue
 
         sprite_dir = PACK_DIR / "sprites" / category
-        res_dir = PACK_DIR / "resources" / category
         sprite_dir.mkdir(parents=True, exist_ok=True)
-        res_dir.mkdir(parents=True, exist_ok=True)
 
         raw_img = Image.open(raw_path)
         keyed = chroma_key_and_despill(raw_img)

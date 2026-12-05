@@ -28,3 +28,40 @@ gradients (left/right and up/down neighbour luminance differences). The normal-m
 `tools/build_theme_packs.py` uses 1.6 for the procedural themes. Other vault
 content is ORIGINAL_PROCEDURAL or CC0/MIT as recorded in `ASSET_MANIFEST.json` and
 `THIRD_PARTY_LICENSES.md`. No unclear-license art is redistributed.
+
+## HD 2.5D packs: `.tres` provenance (M17)
+
+The Sovereign Nodes HD and TacPlanShooter HD `.tres` resources were committed
+on 25 Nov 2026 with no checked-in generator. They are now reproducible from
+`tools/pack_hd_25d_resources.py`, which emits all 11 `CanvasTexture`, both
+`TileSet`, and all 4 `SpriteFrames` resources of the two packs; a re-run
+reproduces the committed files byte-identically. The sheet PNGs the resources
+point at are pre-existing art — the tool writes only the `.tres` files.
+
+Two values in that generator are hand-authored design data transcribed from
+the committed files, not derived from the art: the TileSet collision sets (7
+of 16 cells — not derivable from the tileset PNGs, whose 16 cells are all
+fully opaque) and the SpriteFrames animation rosters (names, speeds, loop
+flags).
+
+The Grand Censor boss (`sovereign_nodes_hd/resources/bosses/`) has a ROSTER
+entry in `tools/pack_defect_anim_sheets.py` but no raw file in
+`sovereign_nodes_hd/raw/` — its sheet PNGs are pre-existing hand-authored art,
+so the packer writes only its `grand_censor_canvas_tex.tres` and
+`grand_censor_sprite_frames.tres` (walk 6.0 / attack 10.0, transcribed from
+the committed frames file). It is consumed by
+`showcase/vault_expansion_showcase.gd`.
+
+Known pre-existing drift (not introduced here, do not "fix" by re-running):
+re-running `tools/pack_defect_anim_sheets.py` or
+`tools/pack_pathfinder_god_pack.py` in this environment regenerates PNGs
+whose pixels differ from the committed sheets (e.g. all 12 defect-roster
+sheet PNGs, and the Pathfinder HUD sheet/pieces) — the committed art was
+packed with a different pipeline version or raw export. The `.tres` writers
+are deterministic and byte-identical; the PNGs are not re-emitted by this PR.
+
+Pathfinder HUD naming: the 27 Nov 2026 refresh renamed the HUD pieces to
+`eldritch_hud_piece_XX.png` (matching `pack_manifest.json` and the showcase)
+but never updated the packer or removed the old files. The packer now emits
+`eldritch_hud_piece_XX.png` and the stale unreferenced `hud_piece_XX.png`
+duplicates are deleted.
