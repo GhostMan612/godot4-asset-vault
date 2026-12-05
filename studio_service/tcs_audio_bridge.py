@@ -543,6 +543,10 @@ def probe_tcs(cfg: FoundryConfig | None = None) -> dict:
         pass
 
     return {
+        # One envelope (M31): the probe itself ran fine, so status is
+        # ok even when every TCS surface reports offline — the booleans
+        # below carry the liveness, not the status.
+        "status": "ok",
         "tcs_repo_dir": c.tcs_repo_dir,
         "tcs_repo_exists": Path(c.tcs_repo_dir).exists(),
         "tcs_daw_ipc": f"{DAW_HOST}:{DAW_PORT}",
