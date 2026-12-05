@@ -63,11 +63,47 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_") or "android_app"
 
 
-def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
-    cleaned = hex_color.lstrip("#")
+def is_valid_hex_color(value) -> bool:
+    """Shared hex validation (M27): a 6-digit hex color, with or
+    without a leading ``#``. Non-strings and bad digits are invalid."""
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip().lstrip("#")
     if len(cleaned) != 6:
+        return False
+    try:
+        int(cleaned, 16)
+    except ValueError:
+        return False
+    return True
+
+
+def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    """Parse a hex color to 0-255 RGB (M27). Anything invalid — wrong
+    length, bad digits, non-string (all possible from LLM output) —
+    falls back to the default dark slate instead of raising."""
+    if not is_valid_hex_color(hex_color):
         return (28, 34, 48)
+    cleaned = str(hex_color).strip().lstrip("#")
     return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+
+
+def _safe_int(value, default: int, lo: int, hi: int) -> int:
+    """Parse an LLM-supplied dimension/frame count (M26).
+
+    Accepts ints, int-like strings (``"1080"``), and float strings
+    (``"1080.0"``); anything else (``"1080x1920"``, ``"1080px"``,
+    ``None``, a list) falls back to ``default`` instead of raising.
+    The result is clamped to ``[lo, hi]``.
+    """
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        try:
+            parsed = int(float(str(value).strip()))
+        except (TypeError, ValueError):
+            return default
+    return min(hi, max(lo, parsed))
 
 
 def _ollama_chat(
@@ -184,7 +220,14 @@ def expand_brief_via_local_llm(app_name: str, genre: str, brief: str, cfg: Found
         if parsed is not None:
             for key in ("primary", "secondary", "accent", "highlight", "mood", "tagline"):
                 if isinstance(parsed.get(key), str) and parsed[key].strip():
-                    default_palette[key] = parsed[key].strip()
+                    # Hex keys go through the shared validator (M27):
+                    # an LLM-invented "#GGGGGG" keeps the default color
+                    # instead of poisoning the palette.
+                    if key in ("primary", "secondary", "accent", "highlight"):
+                        if is_valid_hex_color(parsed[key]):
+                            default_palette[key] = parsed[key].strip()
+                    else:
+                        default_palette[key] = parsed[key].strip()
             default_palette["source"] = f"ollama:{c.ollama_model}@{c.ollama_url}"
         else:
             # Loud failure: the palette stays deterministic, but the
