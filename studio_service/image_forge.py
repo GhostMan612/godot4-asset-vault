@@ -208,9 +208,21 @@ def _backend_available(name: str, cfg: FoundryConfig) -> bool:
 
 
 def choose_backend(requested: str, cfg: FoundryConfig) -> str:
-    requested = requested.strip().lower()
+    """Pick the image backend (M33).
+
+    Precedence: an explicit ``requested`` backend wins; otherwise the
+    ``IMAGE_BACKEND`` env knob (``cfg.image_backend``) wins — including
+    ``procedural``, which must return procedural even when ComfyUI is
+    up; otherwise auto-detect comfyui → api → diffusers → procedural.
+    ``"auto"`` is never returned: callers branch on a concrete name,
+    so the old dead ``chosen == "auto"`` check is gone.
+    """
+    requested = (requested or "").strip().lower()
     if requested in ("comfyui", "api", "diffusers", "procedural"):
         return requested
+    env = (cfg.image_backend or "").strip().lower()
+    if env in ("comfyui", "api", "diffusers", "procedural"):
+        return env
     for candidate in ("comfyui", "api", "diffusers"):
         if _backend_available(candidate, cfg):
             return candidate
@@ -388,9 +400,6 @@ def generate_image(
         hashlib.sha256(f"{prompt}:{width}x{height}".encode("utf-8")).digest()[:4], "big"
     )
     chosen = choose_backend(backend, c)
-    chosen = c.image_backend.strip().lower() if chosen == "auto" and c.image_backend.strip().lower() in (
-        "comfyui", "api", "diffusers", "procedural"
-    ) else chosen
     negative = negative_prompt or (
         "grid lines, text, watermark, labels, drop shadow, blurry, low detail"
     )

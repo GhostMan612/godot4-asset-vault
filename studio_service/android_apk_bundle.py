@@ -494,19 +494,34 @@ def generate_background_asset(
     height = clamp_dimension(height, 1920)
     pal = palette or expand_brief_via_local_llm(app_name, theme_prompt, theme_prompt, cfg=c)
     backend = c.image_backend.strip().lower()
-    if backend in ("comfyui", "diffusers"):
+    if backend in ("comfyui", "diffusers", "api"):
         try:
-            sys.path.insert(0, str(ROOT / "tools"))
-            import local_image_backend
+            if backend == "api":
+                # Lazy import: image_forge imports this module, so a
+                # top-level import would be circular (M33). Raises when
+                # the API is unconfigured, and the caller below falls
+                # through to the procedural renderer.
+                from studio_service.image_forge import _generate_via_api
 
-            res = local_image_backend.generate_sheet_image(
-                prompt=f"{app_name} {theme_prompt} background screen art",
-                output_path=output_path,
-                backend=backend,
-                width=min(width, 1344),
-                height=min(height, 1344),
-                chroma_key=False,
-            )
+                res = _generate_via_api(
+                    f"{app_name} {theme_prompt} background screen art",
+                    output_path,
+                    min(width, 1344),
+                    min(height, 1344),
+                    c,
+                )
+            else:
+                sys.path.insert(0, str(ROOT / "tools"))
+                import local_image_backend
+
+                res = local_image_backend.generate_sheet_image(
+                    prompt=f"{app_name} {theme_prompt} background screen art",
+                    output_path=output_path,
+                    backend=backend,
+                    width=min(width, 1344),
+                    height=min(height, 1344),
+                    chroma_key=False,
+                )
             with Image.open(output_path) as im:
                 im.convert("RGB").resize((width, height), Image.Resampling.LANCZOS).save(output_path, format="PNG")
             return {"source": backend, "path": str(output_path), "width": width, "height": height, "meta": res}
