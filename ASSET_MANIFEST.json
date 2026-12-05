@@ -3640,6 +3640,22 @@
       "rgba": false,
       "sha256": "377b35acbce5129e8167df1f5d1d0420805990962a37a30f5784b88b81a40ec2",
       "provenance": "CC0"
+    },
+    {
+      "path": "vendor/cc0_topdown/dungeon/game/dungeon/attack_stat.tres",
+      "bytes": 39,
+      "dimensions": null,
+      "rgba": false,
+      "sha256": "e654706af7f147815d122a4e91af39392d50498d10d90a6ab35c93e17e3e9142",
+      "provenance": "CC0"
+    },
+    {
+      "path": "vendor/cc0_topdown/dungeon/game/dungeon/crypt_loot.tres",
+      "bytes": 39,
+      "dimensions": null,
+      "rgba": false,
+      "sha256": "e654706af7f147815d122a4e91af39392d50498d10d90a6ab35c93e17e3e9142",
+      "provenance": "CC0"
     }
   ]
 }

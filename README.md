@@ -38,4 +38,11 @@ pip install pillow
 python3 tools/bootstrap_vault.py
 ```
 
-All outputs are indexed in `manifest.json`.
+## Manifests
+
+Two different manifests cover two different scopes — neither covers the whole repo:
+
+- `ASSET_MANIFEST.json` — the hashed inventory: 352 entries with SHA-256, byte size, dimensions, and provenance. It covers the five theme atlas PNGs in `themes/` (25 files) and the vendored CC0 top-down packs in `vendor/cc0_topdown/` (327 files). Regenerate it with `python3 tools/build_all_assets.py`; re-running reproduces the file byte-for-byte.
+- `manifest.json` — the TacPlanShooter pack catalog: 67 entries for `tacplanshooter/` only, with no hashes.
+
+`tacplanshooter_hd/`, `sovereign_nodes_hd/`, `pathfinder_god_hd/`, the rest of `vendor/`, and the other top-level packs are indexed in neither manifest yet.
