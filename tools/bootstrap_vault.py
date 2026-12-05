@@ -712,16 +712,50 @@ void fragment() {
     return out
 
 
-def write_theme() -> dict:
-    tres = """[gd_resource type="Theme" load_steps=5 format=3]
+# Default tactical palette for the bootstrap theme, as exact
+# "r, g, b, a" strings (the committed
+# tacplanshooter/ui/themes/tactical_hud_theme.tres). Strings, not floats:
+# the file writes alpha 1 as "1", not "1.0", and 0.0666667 needs 7
+# significant digits — reformatting from floats would not reproduce it.
+TACTICAL_THEME_COLORS = {
+    "panel_bg": "0.0509804, 0.0666667, 0.0901961, 0.94",
+    "panel_border": "0.188235, 0.211765, 0.239216, 1",
+    "btn_normal_bg": "0.0862745, 0.105882, 0.133333, 1",
+    "btn_normal_border": "0, 0.54902, 0.666667, 1",
+    "btn_hover_bg": "0.129412, 0.14902, 0.176471, 1",
+    "btn_hover_border": "0, 0.898039, 1, 1",
+    "btn_pressed_bg": "0, 0.898039, 1, 0.2",
+    "btn_pressed_border": "1, 0.701961, 0, 1",
+    "font_color": "0.921569, 0.945098, 0.968627, 1",
+    "font_hover_color": "0, 0.898039, 1, 1",
+    "font_pressed_color": "1, 0.701961, 0, 1",
+    "label_color": "0.862745, 0.894118, 0.929412, 1",
+}
 
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
-bg_color = Color(0.0509804, 0.0666667, 0.0901961, 0.94)
+
+def build_theme_tres(colors: dict | None = None, panel_texture: str | None = None) -> str:
+    """Build a Godot 4 Theme .tres text (M13).
+
+    ``colors`` overrides any of the TACTICAL_THEME_COLORS entries (values
+    are "r, g, b, a" strings). With no overrides the output is
+    byte-identical to the committed tactical_hud_theme.tres.
+    ``panel_texture`` is a texture path RELATIVE to the .tres file: when
+    given, the panel style is a StyleBoxTexture (nine-patch, 28 px
+    margins) using the kit's real panel art instead of the flat panel
+    box. Button styles stay StyleBoxFlat.
+    """
+    c = dict(TACTICAL_THEME_COLORS)
+    if colors:
+        c.update(colors)
+    ext = ""
+    panel_style = 'SubResource("StyleBoxFlat_panel")'
+    panel_box = f"""[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color({c["panel_bg"]})
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.188235, 0.211765, 0.239216, 1)
+border_color = Color({c["panel_border"]})
 corner_radius_top_left = 6
 corner_radius_top_right = 6
 corner_radius_bottom_right = 6
@@ -731,13 +765,35 @@ content_margin_top = 10.0
 content_margin_right = 12.0
 content_margin_bottom = 10.0
 
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_normal"]
-bg_color = Color(0.0862745, 0.105882, 0.133333, 1)
+"""
+    if panel_texture is not None:
+        ext = f'[ext_resource type="Texture2D" path="{panel_texture}" id="1_panel"]\n\n'
+        panel_style = 'SubResource("StyleBoxTexture_panel")'
+        panel_box = f"""[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_panel"]
+texture = ExtResource("1_panel")
+texture_margins_left = 28.0
+texture_margins_top = 28.0
+texture_margins_right = 28.0
+texture_margins_bottom = 28.0
+axis_stretch_mode = 0
+content_margin_left = 12.0
+content_margin_top = 10.0
+content_margin_right = 12.0
+content_margin_bottom = 10.0
+
+"""
+    # load_steps = ext_resources + sub_resources + the Theme itself.
+    # Sub-resources are always 4: 3 button boxes + 1 panel box/texture.
+    load_steps = (1 if panel_texture is not None else 0) + 4 + 1
+    return f"""[gd_resource type="Theme" load_steps={load_steps} format=3]
+
+{ext}{panel_box}[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_normal"]
+bg_color = Color({c["btn_normal_bg"]})
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0, 0.54902, 0.666667, 1)
+border_color = Color({c["btn_normal_border"]})
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
@@ -748,24 +804,24 @@ content_margin_right = 14.0
 content_margin_bottom = 8.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_hover"]
-bg_color = Color(0.129412, 0.14902, 0.176471, 1)
+bg_color = Color({c["btn_hover_bg"]})
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0, 0.898039, 1, 1)
+border_color = Color({c["btn_hover_border"]})
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_pressed"]
-bg_color = Color(0, 0.898039, 1, 0.2)
+bg_color = Color({c["btn_pressed_bg"]})
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(1, 0.701961, 0, 1)
+border_color = Color({c["btn_pressed_border"]})
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
@@ -773,17 +829,20 @@ corner_radius_bottom_left = 4
 
 [resource]
 default_font_size = 16
-Button/colors/font_color = Color(0.921569, 0.945098, 0.968627, 1)
-Button/colors/font_hover_color = Color(0, 0.898039, 1, 1)
-Button/colors/font_pressed_color = Color(1, 0.701961, 0, 1)
+Button/colors/font_color = Color({c["font_color"]})
+Button/colors/font_hover_color = Color({c["font_hover_color"]})
+Button/colors/font_pressed_color = Color({c["font_pressed_color"]})
 Button/styles/hover = SubResource("StyleBoxFlat_btn_hover")
 Button/styles/normal = SubResource("StyleBoxFlat_btn_normal")
 Button/styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
-Label/colors/font_color = Color(0.862745, 0.894118, 0.929412, 1)
-PanelContainer/styles/panel = SubResource("StyleBoxFlat_panel")
+Label/colors/font_color = Color({c["label_color"]})
+PanelContainer/styles/panel = {panel_style}
 """
+
+
+def write_theme() -> dict:
     p = ROOT / "tacplanshooter/ui/themes/tactical_hud_theme.tres"
-    p.write_text(tres, encoding="utf-8")
+    p.write_text(build_theme_tres(), encoding="utf-8")
     return {"path": "tacplanshooter/ui/themes/tactical_hud_theme.tres", "category": "ui_theme", "engine": "Godot 4.0+"}
 
 
