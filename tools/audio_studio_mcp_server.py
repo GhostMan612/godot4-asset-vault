@@ -6,13 +6,17 @@
 Runs anywhere Python 3.10+ runs and needs no third-party MCP package. Point
 any MCP client at it with an absolute path — the server is rooted on its own
 file location, not on the consuming repo's working directory, so all generated
-assets stay in ``C:/godot4-asset-vault/generated_bundles``.
+assets stay under ``<repo>/generated_bundles`` on any platform.
 
     {"command": "python",
-     "args": ["C:/godot4-asset-vault/tools/audio_studio_mcp_server.py"]}
+     "args": ["/path/to/godot4-asset-vault/tools/audio_studio_mcp_server.py"]}
 
 An optional stdlib HTTP JSON-RPC endpoint (``--http --port 8790``) is available
-for services that cannot spawn a stdio process.
+for services that cannot spawn a stdio process. It is a single-shot
+request/response POST (m24): one JSON-RPC message in, one JSON-RPC
+message out — not MCP streamable HTTP (no SSE, no session), so a
+spec-compliant streamable-HTTP client will not interoperate with it.
+Request bodies are capped at 1 MiB (m22), like the REST API.
 """
 
 from __future__ import annotations
@@ -27,6 +31,13 @@ from audio_studio_tools import TOOLS, call_tool
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "godot4-asset-vault-forge"
 SERVER_VERSION = "2.0.0"
+
+# m22/P45: caps on what one peer can make the server read. The stdio
+# loop used to iterate sys.stdin with no line limit (one huge line
+# was read whole into memory); the HTTP handler read an unbounded
+# Content-Length. Both caps are 1 MiB, matching the REST API (P32).
+MAX_STDIO_LINE_BYTES = 1024 * 1024
+MAX_HTTP_BODY_BYTES = 1024 * 1024
 
 
 def _tool_listings() -> list[dict]:
@@ -110,6 +121,11 @@ class ForgeHTTPHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            # m22/P45: same 1 MiB body cap as the REST API (P32) — an
+            # unbounded rfile.read() lets one request exhaust memory.
+            if length > MAX_HTTP_BODY_BYTES:
+                self._json(413, {"jsonrpc": "2.0", "id": None, "error": {"code": -32603, "message": "request body exceeds 1 MiB"}})
+                return
             message = json.loads(self.rfile.read(length).decode("utf-8"))
             response = handle_message(message)
             if response is None:
@@ -242,10 +258,52 @@ def self_test() -> int:
     return 0
 
 
+def _serve_stdio(in_stream, out_stream) -> None:
+    """Serve newline-delimited JSON-RPC from ``in_stream`` (m22/P45).
+
+    Each request line is capped at MAX_STDIO_LINE_BYTES: a longer line
+    is drained to its newline and answered with a -32700 parse error
+    instead of being read whole into memory, and the server keeps
+    serving the lines after it.
+    """
+    while True:
+        chunk = in_stream.readline(MAX_STDIO_LINE_BYTES + 1)
+        if not chunk:
+            return
+        if len(chunk) > MAX_STDIO_LINE_BYTES and not chunk.endswith("\n"):
+            while chunk and not chunk.endswith("\n"):
+                chunk = in_stream.readline(MAX_STDIO_LINE_BYTES + 1)
+            response = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: request line exceeds {MAX_STDIO_LINE_BYTES} bytes"},
+            }
+            out_stream.write(json.dumps(response) + "\n")
+            out_stream.flush()
+            continue
+        line = chunk.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+        else:
+            response = handle_message(message)
+        if response is not None:
+            out_stream.write(json.dumps(response) + "\n")
+            out_stream.flush()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="stdio/HTTP MCP server for the Godot 4 asset forge.")
     parser.add_argument("--self-test", action="store_true", help="Run an in-process protocol smoke test.")
-    parser.add_argument("--http", action="store_true", help="Serve HTTP JSON-RPC at /mcp instead of stdio.")
+    parser.add_argument(
+        "--http",
+        action="store_true",
+        # m24: single-shot JSON-RPC POST, not MCP streamable HTTP.
+        help="Serve single-shot HTTP JSON-RPC at /mcp instead of stdio (not MCP streamable HTTP: no SSE, no session).",
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8790)
     args = parser.parse_args()
@@ -264,19 +322,7 @@ def main() -> int:
             server.server_close()
         return 0
 
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except ValueError:
-            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
-        else:
-            response = handle_message(message)
-        if response is not None:
-            sys.stdout.write(json.dumps(response) + "\n")
-            sys.stdout.flush()
+    _serve_stdio(sys.stdin, sys.stdout)
     return 0
 
 

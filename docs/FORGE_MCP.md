@@ -56,6 +56,13 @@ python tools/audio_studio_mcp_server.py --http --port 8790
 # POST /mcp     -> JSON-RPC 2.0 (initialize, ping, tools/list, tools/call)
 ```
 
+Note (m24): `POST /mcp` is a single-shot request/response — one JSON-RPC
+message in, one JSON-RPC message out. It is **not** MCP streamable HTTP:
+there is no SSE stream and no session, so a spec-compliant
+streamable-HTTP client will not interoperate with it; use the stdio
+transport for that. Request bodies are capped at 1 MiB (413 over the
+cap, m22), like the REST API below.
+
 The REST forge API is also available on `127.0.0.1:8787`
 (`python studio_service/vault_rest_api.py`). Host and port come from
 `VAULT_API_HOST` / `VAULT_API_PORT` (CLI `--host` / `--port` override).

@@ -1,4 +1,7 @@
-[gd_scene load_steps=1 format=3]
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://showcase/vault_expansion_showcase.tscn" id="1_showcase"]
 
 [node name="VaultGallery" type="Control"]
 
+[node name="VaultExpansionShowcase" parent="." instance=ExtResource("1_showcase")]

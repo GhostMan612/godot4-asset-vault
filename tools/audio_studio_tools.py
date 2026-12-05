@@ -472,14 +472,42 @@ def pack_cues(arguments: dict) -> dict:
     cmd = [sys.executable, str(ROOT / "tools/pack_audio_assets.py"), "--cue-sheet", str(cue_sheet)]
     if arguments.get("dry_run"):
         cmd.append("--dry-run")
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT))
+    # m22/P45: the packer used to run with no timeout — a hung pack
+    # hung the MCP call forever. 120 s matches tts_synthesize.
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+    except subprocess.TimeoutExpired:
+        return {
+            "status": "error",
+            "returncode": None,
+            "cue_sheet": _display_path(cue_sheet),
+            "stdout": "",
+            "stderr": "pack_cues timed out after 120s",
+        }
     return {
         "status": "ok" if result.returncode == 0 else "error",
         "returncode": result.returncode,
         "cue_sheet": _display_path(cue_sheet),
-        "stdout": result.stdout[-2000:],
-        "stderr": result.stderr[-1000:],
+        # m16/P45: the old 2000-char tail cut silently — a truncated
+        # JSON summary looked like a corrupt one. The cap is now
+        # 20000 (a normal pack prints far less) and any truncation is
+        # marked, so a consumer can tell cut output from whole output.
+        "stdout": _tail_with_marker(result.stdout, PACK_CUES_STDOUT_MAX),
+        "stderr": _tail_with_marker(result.stderr, PACK_CUES_STDERR_MAX),
     }
+
+
+# m16/P45: pack_cues output caps. The packer prints its JSON summary
+# last, so the tail is kept — but a cut is marked, never silent.
+PACK_CUES_STDOUT_MAX = 20000
+PACK_CUES_STDERR_MAX = 10000
+
+
+def _tail_with_marker(text: str, cap: int) -> str:
+    """Last ``cap`` chars of ``text``, marked when truncated."""
+    if len(text) <= cap:
+        return text
+    return f"[... output truncated to last {cap} chars ...]\n{text[-cap:]}"
 
 
 def _foundry_module():
