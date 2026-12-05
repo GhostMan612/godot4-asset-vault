@@ -182,19 +182,36 @@ class RestBodyCapTests(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_oversize_body_is_413(self):
-        body = b"x" * (vault_rest_api.MAX_BODY_BYTES + 1)
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}/api/v1/assets/bgm",
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+        # Raw socket: send headers only, then read the 413. A urllib
+        # client sending the whole 1 MiB+ body races the server, which
+        # rejects on Content-Length without reading the body — the
+        # client then trips on a broken pipe instead of seeing the
+        # 413. Headers-only is the deterministic way to observe it.
+        import socket
+
+        body_len = vault_rest_api.MAX_BODY_BYTES + 1
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                code, payload = resp.status, json.loads(resp.read())
-        except urllib.error.HTTPError as exc:
-            code, payload = exc.code, json.loads(exc.read().decode("utf-8"))
-        self.assertEqual(code, 413)
+            sock.sendall(
+                (
+                    "POST /api/v1/assets/bgm HTTP/1.1\r\n"
+                    "Host: 127.0.0.1\r\n"
+                    "Content-Type: application/json\r\n"
+                    f"Content-Length: {body_len}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("utf-8")
+            )
+            raw = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                raw += chunk
+        finally:
+            sock.close()
+        head, _, body = raw.partition(b"\r\n\r\n")
+        self.assertIn(b"413", head.split(b"\r\n")[0])
+        payload = json.loads(body.decode("utf-8"))
         self.assertEqual(payload["status"], "error")
 
 
