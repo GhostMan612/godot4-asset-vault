@@ -227,6 +227,50 @@ class TestWriteWavMono(unittest.TestCase):
             with self.assertRaises(ValueError):
                 write_wav_mono(Path(tmp) / "bad.wav", stereo, 44100, target_lufs=-16.0)
 
+    def test_pure_python_fallback_matches_numpy_path(self):
+        # The stdlib-only fallback (used when NumPy is absent, e.g. the
+        # bootstrap CI job) must produce byte-identical frames.
+        import random as _random
+        from studio_service.image_utils import _wav_frames_pure_python
+
+        rng = _random.Random(1234)
+        mono = [rng.uniform(-1.5, 1.5) for _ in range(1000)]
+        mono += [1.0, -1.0, 0.0, 0.5 / 32767.0, 1.5 / 32767.0, -0.5 / 32767.0]
+        stereo = [[rng.uniform(-1.5, 1.5), rng.uniform(-1.5, 1.5)] for _ in range(500)]
+        for samples in (mono, stereo):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "np.wav"
+                write_wav_mono(out, np.asarray(samples, dtype=np.float64), 44100)
+                np_frames = out.read_bytes()
+            frames, channels = _wav_frames_pure_python(samples)
+            self.assertEqual(channels, 2 if samples is stereo else 1)
+            # Compare just the frame payload (skip the 44-byte WAV header).
+            self.assertEqual(np_frames[44:], frames)
+
+    def test_module_imports_and_writes_without_numpy_or_pillow(self):
+        # The bootstrap CI job installs Pillow but not NumPy; the
+        # module must still import and its stdlib helpers must work.
+        import subprocess
+
+        code = (
+            "import sys; sys.modules['numpy'] = None; sys.modules['PIL'] = None; "
+            "sys.modules['PIL.Image'] = None; "
+            "from studio_service.image_utils import write_wav_mono, sprite_frames_tres, slugify; "
+            "import tempfile, pathlib; "
+            "p = pathlib.Path(tempfile.mkdtemp()) / 'x.wav'; "
+            "write_wav_mono(p, [0.1, -0.2, 0.3], 44100); "
+            "assert p.stat().st_size > 44; "
+            "assert slugify('Hello World!') == 'hello_world'; "
+            "assert 'SpriteFrames' in sprite_frames_tres('res://x.png', [('idle', [(0, 0)], 6.0, True)]); "
+            "print('stdlib-only OK')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True, text=True, cwd=str(ROOT), timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("stdlib-only OK", proc.stdout)
+
 
 class TestSpriteFrames(unittest.TestCase):
     def test_bootstrap_builder_byte_identical(self):

@@ -25,6 +25,16 @@ Deliberate non-unifications, recorded so nobody "fixes" them later:
   normalization, and alpha handling — previously copy-pasted.
 - ``slugify`` keeps per-caller ``fallback``/``max_len`` parameters so
   each call site behaves exactly as its old copy did.
+
+Heavy dependencies (NumPy, Pillow, ``studio_service.loudness``) are
+imported lazily inside the functions that need them, never at module
+top level: the module itself is stdlib-only, so a stdlib+Pillow
+consumer such as ``tools/bootstrap_vault.py`` — run by CI with only
+Pillow installed — can import it. ``write_wav_mono`` additionally
+falls back to a pure-Python raw path when NumPy is absent; the
+fallback is byte-identical to the NumPy path (same clip, same
+round-half-to-even, same little-endian int16) and is covered by a
+test that compares the two on random data.
 """
 
 from __future__ import annotations
@@ -32,14 +42,16 @@ from __future__ import annotations
 import json
 import math
 import re
+import struct
 import urllib.request
 import wave
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
-from PIL import Image
-
-from studio_service.loudness import apply_k_weighted_lufs_norm
+if TYPE_CHECKING:
+    # Annotation-only: Pillow is imported lazily inside the functions
+    # that need it, so this module stays importable without it.
+    from PIL import Image
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +83,9 @@ def chroma_key_and_despill(img: Image.Image) -> Image.Image:
     become transparent; a fringe band (score > 20) fades out and has
     its R/B channels clamped toward green to kill the magenta halo.
     """
+    import numpy as np
+    from PIL import Image
+
     rgba = np.array(img.convert("RGBA"), dtype=np.float32)
     r, g, b = rgba[:, :, 0], rgba[:, :, 1], rgba[:, :, 2]
 
@@ -107,6 +122,8 @@ def normal_map_from_albedo(img: Image.Image) -> Image.Image:
     ``NORMAL_MAP_STRENGTH`` and offset to 128 (flat = 128, 128, 255).
     Byte-identical to the old ``pack_cc0_themes.normal_from_albedo``.
     """
+    from PIL import Image
+
     gray = img.convert("L")
     w, h = gray.size
     src = gray.load()
@@ -144,6 +161,9 @@ def sobel_normal_and_spec(
     Sovereign Nodes (strength 2.4, 1.35, 1.4) and TacPlan 8-dir
     (strength 2.2, 1.3, 1.45, roughness).
     """
+    import numpy as np
+    from PIL import Image
+
     arr = np.array(rgba_img, dtype=np.float32) / 255.0
     alpha = arr[:, :, 3]
     lum = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]) * alpha
@@ -216,6 +236,28 @@ def linear_to_db(value: float) -> float:
 # WAV writing (mono)
 # ---------------------------------------------------------------------------
 
+def _wav_frames_pure_python(samples) -> tuple[bytes, int]:
+    """Raw 16-bit PCM frames without NumPy (stdlib-only fallback).
+
+    Byte-identical to the NumPy path: clip to [-1, 1], round-half-to-even
+    (Python's ``round`` and ``np.rint`` agree), little-endian int16.
+    Accepts a flat sequence (mono) or a sequence of per-frame channel
+    tuples (interleaved). Only used when NumPy is absent — e.g. the
+    bootstrap CI job, which installs Pillow but not NumPy.
+    """
+    if samples and isinstance(samples[0], (list, tuple)):
+        channels = len(samples[0])
+        flat = [v for frame in samples for v in frame]
+    else:
+        channels = 1
+        flat = list(samples)
+    frames = bytearray()
+    for v in flat:
+        clamped = max(-1.0, min(1.0, float(v)))
+        frames.extend(struct.pack("<h", round(clamped * 32767.0)))
+    return bytes(frames), channels
+
+
 def write_wav_mono(
     path: Path,
     samples,
@@ -227,30 +269,43 @@ def write_wav_mono(
     With ``target_lufs=None`` the samples are clipped to [-1, 1] and
     rounded (the old ``pack_audio_assets``/``audio_studio_tools``
     behaviour); channel count is preserved, so a stereo source stays
-    stereo (``master_audio`` passes sources through unchanged).
-    With a target, the samples are first normalized to it with the
-    shared BS.1770 normalizer (the old
-    ``android_apk_bundle.write_wav_mono`` behaviour, peak under
-    -1 dBFS) — the LUFS path is mono-only and rejects other shapes.
-    ``samples`` may be a list or a NumPy array.
+    stereo (``master_audio`` passes sources through unchanged). With
+    a target, the samples are first normalized to it with the shared
+    BS.1770 normalizer (the old ``android_apk_bundle.write_wav_mono``
+    behaviour, peak under -1 dBFS) — the LUFS path is mono-only and
+    rejects other shapes. ``samples`` may be a list or a NumPy array.
+    The raw path uses NumPy when available and the pure-Python
+    fallback above when it is not; the bytes are identical either way.
     """
-    arr = np.asarray(samples, dtype=np.float64)
-    if target_lufs is None:
-        pcm = np.rint(np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2")
-        channels = 1 if pcm.ndim == 1 else pcm.shape[1]
-    else:
+    if target_lufs is not None:
+        import numpy as np
+        from studio_service.loudness import apply_k_weighted_lufs_norm
+
+        arr = np.asarray(samples, dtype=np.float64)
         if arr.ndim != 1:
             raise ValueError(f"LUFS normalization is mono-only; got shape {arr.shape}")
         mastered = apply_k_weighted_lufs_norm(arr, sample_rate, target_lufs=target_lufs)
-        pcm = (mastered * 32767.0).astype(np.int16)
+        frames = (mastered * 32767.0).astype(np.int16).tobytes()
         channels = 1
+    else:
+        try:
+            import numpy as np
+
+            arr = np.asarray(samples, dtype=np.float64)
+            pcm = np.rint(np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2")
+            channels = 1 if pcm.ndim == 1 else pcm.shape[1]
+            frames = pcm.tobytes()
+        except ImportError:
+            # stdlib-only environment (the bootstrap CI job installs
+            # Pillow but not NumPy): same bytes, pure Python.
+            frames, channels = _wav_frames_pure_python(samples)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(channels)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        wf.writeframes(pcm.tobytes())
+        wf.writeframes(frames)
 
 
 # ---------------------------------------------------------------------------
