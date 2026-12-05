@@ -104,7 +104,16 @@ def pack_8dir_sheet(raw_img: Image.Image, mapping: list[tuple[int, int, bool]]) 
     return canvas
 
 
-def build_normal_and_specular(rgba_img: Image.Image) -> tuple[Image.Image, Image.Image]:
+def build_normal_and_roughness(rgba_img: Image.Image) -> tuple[Image.Image, Image.Image]:
+    """Normal map + ROUGHNESS map from the packed sheet.
+
+    The old code emitted the luminance-derived map as a specular map
+    (``_s``) and wired it into ``roughness_texture`` (M12) — but the map
+    is bright where specular, while Godot roughness white = rough, so
+    highlights rendered matte. Roughness is the inverse of specular:
+    bright specular -> dark roughness (glossy). Transparent pixels get
+    roughness 1.0 (fully rough); alpha-scissor discards them anyway.
+    """
     arr = np.array(rgba_img, dtype=np.float32) / 255.0
     alpha = arr[:, :, 3]
     lum = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]) * alpha
@@ -134,10 +143,12 @@ def build_normal_and_specular(rgba_img: Image.Image) -> tuple[Image.Image, Image
 
     spec = np.clip((lum ** 1.3) * 1.45, 0.0, 1.0)
     spec[alpha < 0.05] = 0.0
-    spec_rgb = np.stack([spec, spec, spec], axis=-1)
-    spec_img = Image.fromarray(np.clip(spec_rgb * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+    rough = 1.0 - spec
+    rough[alpha < 0.05] = 1.0
+    rough_rgb = np.stack([rough, rough, rough], axis=-1)
+    rough_img = Image.fromarray(np.clip(rough_rgb * 255.0, 0, 255).astype(np.uint8), mode="RGB")
 
-    return normal_img, spec_img
+    return normal_img, rough_img
 
 
 def write_sprite3d_material(unit_name: str) -> None:
@@ -145,13 +156,13 @@ def write_sprite3d_material(unit_name: str) -> None:
 
 [ext_resource type="Texture2D" path="../../sprites/units_8dir/{unit_name}_8dir.png" id="1_diff"]
 [ext_resource type="Texture2D" path="../../sprites/units_8dir/{unit_name}_8dir_n.png" id="2_norm"]
-[ext_resource type="Texture2D" path="../../sprites/units_8dir/{unit_name}_8dir_s.png" id="3_spec"]
+[ext_resource type="Texture2D" path="../../sprites/units_8dir/{unit_name}_8dir_r.png" id="3_rough"]
 
 [resource]
 transparency = 2
 alpha_scissor_threshold = 0.5
 albedo_texture = ExtResource("1_diff")
-roughness_texture = ExtResource("3_spec")
+roughness_texture = ExtResource("3_rough")
 normal_enabled = true
 normal_texture = ExtResource("2_norm")
 texture_filter = 0
@@ -172,11 +183,11 @@ def main() -> int:
             continue
         raw_img = Image.open(raw_path)
         packed = pack_8dir_sheet(raw_img, mapping)
-        normal_img, spec_img = build_normal_and_specular(packed)
+        normal_img, rough_img = build_normal_and_roughness(packed)
 
         packed.save(OUT_SPRITES / f"{unit_name}_8dir.png")
         normal_img.save(OUT_SPRITES / f"{unit_name}_8dir_n.png")
-        spec_img.save(OUT_SPRITES / f"{unit_name}_8dir_s.png")
+        rough_img.save(OUT_SPRITES / f"{unit_name}_8dir_r.png")
         write_sprite3d_material(unit_name)
         print(f"PACKED: {unit_name}_8dir -> {packed.size[0]}x{packed.size[1]} (8 compass frames)")
         processed += 1
