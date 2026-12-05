@@ -823,7 +823,7 @@ content_margin_bottom = 10.0
     if panel_texture is not None:
         ext = f'[ext_resource type="Texture2D" path="{panel_texture}" id="1_panel"]\n\n'
         panel_style = 'SubResource("StyleBoxTexture_panel")'
-        panel_box = f"""[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_panel"]
+        panel_box = """[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_panel"]
 texture = ExtResource("1_panel")
 texture_margins_left = 28.0
 texture_margins_top = 28.0

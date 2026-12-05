@@ -511,7 +511,7 @@ class Verifier:
                 ["git", "-C", str(self.root), "ls-files", "*.import"],
                 capture_output=True, text=True, timeout=30,
             )
-            tracked = [l for l in result.stdout.splitlines() if l.strip()]
+            tracked = [line for line in result.stdout.splitlines() if line.strip()]
         except (OSError, subprocess.SubprocessError):
             tracked = []
         outside_themes = [t for t in tracked if not t.startswith("themes/")]

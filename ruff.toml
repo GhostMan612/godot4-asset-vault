@@ -8,10 +8,13 @@
 # E501 is ignored: the pre-existing codebase has 97 lines over 120 chars
 # (longest 425). Reformatting them is out of scope for this PR; enforce the
 # length limit once the tree is cleaned up.
+# E402 is ignored: every module bootstraps sys.path (insert repo ROOT /
+# tools) before importing sibling modules, so module-level imports below
+# that bootstrap are the established pattern, not an error (M32/P37).
 
 line-length = 120
 target-version = "py311"
 
 [lint]
 select = ["E", "F", "W"]
-ignore = ["E501"]
+ignore = ["E501", "E402"]

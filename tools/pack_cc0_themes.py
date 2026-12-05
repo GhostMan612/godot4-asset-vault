@@ -51,11 +51,11 @@ def normal_from_albedo(img: Image.Image) -> Image.Image:
     dst = out.load()
     for y in range(h):
         for x in range(w):
-            l = src[max(0, x - 1), y]
+            left = src[max(0, x - 1), y]
             r = src[min(w - 1, x + 1), y]
             u = src[x, max(0, y - 1)]
             d = src[x, min(h - 1, y + 1)]
-            nx = max(0, min(255, 128 + (l - r) * 2))
+            nx = max(0, min(255, 128 + (left - r) * 2))
             ny = max(0, min(255, 128 + (u - d) * 2))
             dst[x, y] = (nx, ny, 255, 255)
     return out

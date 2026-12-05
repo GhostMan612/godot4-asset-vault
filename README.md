@@ -34,7 +34,7 @@ Built specifically for **TacPlanShooter** (Godot 4.0, `gl_compatibility` OpenGL 
 ## Regenerating Assets
 
 ```bash
-pip install pillow
+pip install -r requirements.txt
 python3 tools/bootstrap_vault.py
 ```
 

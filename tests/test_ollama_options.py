@@ -8,7 +8,6 @@
 - The checked-in Modelfile pins qwen3.5:4b with matching parameters.
 """
 
-import io
 import json
 import unittest
 from pathlib import Path
