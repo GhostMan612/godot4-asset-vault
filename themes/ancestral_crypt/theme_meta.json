@@ -31,7 +31,7 @@
       "credit": "seloc0des/godot-dungeon-starter \u2014 0x72 DungeonTileset II (CC0)",
       "upstream_url": "https://github.com/seloc0des/godot-dungeon-starter",
       "derived_from": "floor_atlas.png",
-      "generator": "tools/pack_cc0_themes.py (normal_from_albedo)"
+      "generator": "tools/pack_cc0_themes.py (normal_map_from_albedo)"
     },
     "wall_atlas.png": {
       "provenance": "ORIGINAL_PROCEDURAL",

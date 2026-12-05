@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import math
 import os
 import shlex
 import shutil
@@ -53,6 +52,7 @@ OLLAMA_HOST = _ollama_base_url()
 # Path sandbox + clamps (M45/M36): every MCP write path goes through these.
 # ROOT is on sys.path by the time _ollama_base_url() returns, so this import
 # works the same way the lazy studio_service.foundry_config import below does.
+from studio_service.image_utils import db_to_linear, linear_to_db, write_wav_mono
 from studio_service.loudness import integrated_loudness
 from studio_service.path_sandbox import (
     clamp_dimension,
@@ -73,28 +73,11 @@ def _read_wav(path: Path) -> tuple[np.ndarray, int, int]:
     return (data.reshape(-1, channels) if channels > 1 else data), rate, channels
 
 
-def _write_wav(path: Path, data: np.ndarray, rate: int) -> None:
-    pcm = np.rint(np.clip(data, -1.0, 1.0) * 32767.0).astype("<i2")
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1 if pcm.ndim == 1 else pcm.shape[1])
-        wf.setsampwidth(2)
-        wf.setframerate(rate)
-        wf.writeframes(pcm.tobytes())
-
-
 def _display_path(path: Path) -> str:
     try:
         return str(path.relative_to(ROOT))
     except ValueError:
         return str(path)
-
-
-def _db_to_lin(db: float) -> float:
-    return 10.0 ** (db / 20.0)
-
-
-def _lin_to_db(value: float) -> float:
-    return 20.0 * math.log10(max(value, 1e-9))
 
 
 def _sanitize_cues(raw_cues: object, source_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -343,7 +326,7 @@ def synthesize_sfx(arguments: dict) -> dict:
         raise ValueError(f"Unknown SFX kind: {kind}")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_wav(out_path, np.clip(audio, -1.0, 1.0), rate)
+    write_wav_mono(out_path, np.clip(audio, -1.0, 1.0), rate)
     return {"status": "ok", "out_path": _display_path(out_path), "duration": duration, "kind": kind}
 
 
@@ -379,17 +362,17 @@ def master_audio(arguments: dict) -> dict:
     if target_lufs is not None:
         lufs_before = integrated_loudness(_mono(audio), rate)
         if lufs_before != float("-inf"):
-            audio = audio * _db_to_lin(float(target_lufs) - lufs_before)
+            audio = audio * db_to_linear(float(target_lufs) - lufs_before)
 
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-    ceiling = _db_to_lin(target_peak_db)
+    ceiling = db_to_linear(target_peak_db)
     if peak > ceiling:
         audio = audio * (ceiling / peak)
     if soft_clip:
         audio = np.tanh(audio)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_wav(out_path, audio, rate)
+    write_wav_mono(out_path, audio, rate)
     lufs_after = None
     if target_lufs is not None:
         lufs_after = integrated_loudness(_mono(audio), rate)
@@ -403,8 +386,8 @@ def master_audio(arguments: dict) -> dict:
     return {
         "status": "ok",
         "out_path": _display_path(out_path),
-        "peak_db": round(_lin_to_db(final), 2),
-        "rms_db": round(_lin_to_db(float(np.sqrt(np.mean(np.square(audio))))), 2),
+        "peak_db": round(linear_to_db(final), 2),
+        "rms_db": round(linear_to_db(float(np.sqrt(np.mean(np.square(audio))))), 2),
         "lufs_before": _report(lufs_before),
         "target_lufs_db": float(target_lufs) if target_lufs is not None else None,
         "lufs_after": _report(lufs_after),

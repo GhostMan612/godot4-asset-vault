@@ -5,10 +5,16 @@
 # ============================================================
 import json
 from pathlib import Path
+import sys
 
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio_service.image_utils import normal_map_from_albedo
+
 SOURCES = ROOT / "vendor" / "cc0_topdown"
 THEMES = ROOT / "themes"
 THEME_IDS = ["tactical_compound", "moonbase_lab", "industrial_warehouse", "bank_vault", "ancestral_crypt"]
@@ -41,24 +47,6 @@ SUPERPOWERS_WINDOWS = {"tactical_compound": 0, "industrial_warehouse": 4}
 DUNGEON_WINDOWS = {"bank_vault": 0, "ancestral_crypt": 4}
 TILESET_QUADRANTS = [(0, 0), (144, 0), (0, 144), (144, 144)]
 TILESET_QUADRANT_SIZE = 144
-
-
-def normal_from_albedo(img: Image.Image) -> Image.Image:
-    gray = img.convert("L")
-    w, h = gray.size
-    src = gray.load()
-    out = Image.new("RGBA", (w, h), (128, 128, 255, 255))
-    dst = out.load()
-    for y in range(h):
-        for x in range(w):
-            left = src[max(0, x - 1), y]
-            r = src[min(w - 1, x + 1), y]
-            u = src[x, max(0, y - 1)]
-            d = src[x, min(h - 1, y + 1)]
-            nx = max(0, min(255, 128 + (left - r) * 2))
-            ny = max(0, min(255, 128 + (u - d) * 2))
-            dst[x, y] = (nx, ny, 255, 255)
-    return out
 
 
 def _superpowers_pool() -> list:
@@ -139,7 +127,7 @@ def pack(theme_id: str, sources: list) -> bool:
         sheet.paste(src, (i * 64, 0), src)
         draw.rectangle((i * 64, 0, i * 64 + 63, 63), outline=(60, 70, 80, 255), width=1)
     sheet.save(d / "floor_atlas.png")
-    normal_from_albedo(sheet).save(d / "floor_atlas_n.png")
+    normal_map_from_albedo(sheet).save(d / "floor_atlas_n.png")
     pool = "superpowers" if "superpowers" in sources[0][0].as_posix() else "dungeon"
     credit, url = CREDITS[pool]
     meta_path = d / "theme_meta.json"
@@ -163,7 +151,7 @@ def pack(theme_id: str, sources: list) -> bool:
         "credit": credit,
         "upstream_url": url,
         "derived_from": "floor_atlas.png",
-        "generator": "tools/pack_cc0_themes.py (normal_from_albedo)",
+        "generator": "tools/pack_cc0_themes.py (normal_map_from_albedo)",
     }
     meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return True

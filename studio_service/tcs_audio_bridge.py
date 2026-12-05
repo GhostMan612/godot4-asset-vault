@@ -25,7 +25,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import socket
 import time
@@ -40,6 +39,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from studio_service.foundry_config import FoundryConfig
+from studio_service.image_utils import slugify
 
 # Max bytes read from a TCS REST render response (m21/P32): an
 # unbounded read lets a hostile DAW exhaust memory. 128 MiB is far
@@ -175,10 +175,6 @@ def _seed_from(prompt: str) -> int:
     return int.from_bytes(hashlib.sha256(prompt.encode("utf-8")).digest()[:4], "big") % 1_000_000
 
 
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9]+", "_", text.strip()).strip("_")[:32].lower() or "audio"
-
-
 def _collect_audio_paths(node, found: list[Path]) -> None:
     if isinstance(node, dict):
         for key, value in node.items():
@@ -264,7 +260,7 @@ def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float
             "count": 1,
             "seed": seed,
             "output_path": str(output_path.parent),
-            "prefix": _slug(sfx_kind),
+            "prefix": slugify(sfx_kind, fallback="audio", max_len=32),
             "duration_sec": min(10.0, max(0.05, float(duration_s))),
             "peak_db": -1.0,
             "import_first_to_track": -1,
@@ -278,7 +274,7 @@ def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float
             "key": "Am",
             "bpm": 120.0,
             "backend": "auto",
-            "clip_name": _slug(prompt),
+            "clip_name": slugify(prompt, fallback="audio", max_len=32),
         }
     if tool_name == "export_seamless_game_loop":
         return {
@@ -394,7 +390,7 @@ def try_tcs_ipc_audio(
                 "count": 1,
                 "seed": seed,
                 "output_dir": str(output_path.parent),
-                "prefix": _slug(prompt),
+                "prefix": slugify(prompt, fallback="audio", max_len=32),
                 "duration_sec": min(10.0, max(0.05, float(duration_s))),
                 "peak_db": -1.0,
                 "import_first_to_track": -1,

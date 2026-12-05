@@ -14,6 +14,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio_service.image_utils import http_json as _http_json
+
 DEFAULT_NEGATIVE = (
     "grid lines, text, watermark, labels, drop shadow, floor shadow, gradient background, "
     "blurry, anti-aliased halo, photorealistic background"
@@ -78,14 +84,6 @@ def build_comfyui_workflow(
     }
 
 
-def _http_json(url: str, payload: dict | None = None, timeout: int = 30) -> dict:
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json"} if data is not None else {}
-    req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
 def generate_via_comfyui(
     prompt: str,
     negative_prompt: str,
@@ -110,13 +108,13 @@ def generate_via_comfyui(
         seed=seed,
         checkpoint=checkpoint,
     )
-    queued = _http_json(f"{base}/prompt", {"prompt": workflow})
+    queued = _http_json(f"{base}/prompt", {"prompt": workflow}, timeout=30)
     prompt_id = queued["prompt_id"]
 
     deadline = time.monotonic() + poll_timeout_s
     image_meta = None
     while time.monotonic() < deadline:
-        history = _http_json(f"{base}/history/{prompt_id}")
+        history = _http_json(f"{base}/history/{prompt_id}", timeout=30)
         if prompt_id in history:
             outputs = history[prompt_id].get("outputs", {})
             for node_out in outputs.values():

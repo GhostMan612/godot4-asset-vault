@@ -69,8 +69,8 @@
       "path": "themes",
       "description": "Five theme atlases (tactical_compound, industrial_warehouse, moonbase_lab, bank_vault, ancestral_crypt): floor, wall and props atlases + normal maps, with a theme registry for Godot.",
       "files": 60,
-      "bytes": 64114,
-      "sha256": "ee68e0465446398d44a099e47577cbdc12ee338ef214f92393a614028aca9bd5",
+      "bytes": 64266,
+      "sha256": "95e8ee797da050d6f3fcfa93ce81b0a547491d5e067e682fe6ee0c9af5cdfa6c",
       "provenance": "Mixed per file: floor atlases CC0_CURATED (sparklinlabs/superpowers-asset-packs, seloc0des/godot-dungeon-starter); wall/props atlases ORIGINAL_PROCEDURAL. Per-file record in each theme's theme_meta.json and ASSET_MANIFEST.json.",
       "provenance_ref": "PROVENANCE.md, THIRD_PARTY_LICENSES.md, ASSET_MANIFEST.json",
       "regenerate": [

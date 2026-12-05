@@ -6,10 +6,16 @@
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio_service.image_utils import normal_map_from_albedo
+
 THEMES = ROOT / "themes"
 
 PALETTES = {
@@ -19,22 +25,6 @@ PALETTES = {
     "bank_vault": {"floor": (42, 38, 30), "floor_alt": (52, 46, 36), "wall": (26, 24, 20), "trim": (190, 150, 60), "grid": (0.22, 0.17, 0.05, 0.15)},
     "ancestral_crypt": {"floor": (34, 44, 38), "floor_alt": (42, 52, 44), "wall": (22, 30, 26), "trim": (110, 140, 110), "grid": (0.05, 0.16, 0.10, 0.17)},
 }
-
-
-def normal_map(img: Image.Image) -> Image.Image:
-    out = Image.new("RGBA", img.size, (128, 128, 255, 255))
-    px = img.convert("RGBA").load()
-    dst = out.load()
-    for y in range(img.height):
-        for x in range(img.width):
-            left = sum(px[max(0, x - 1), y][:3]) / 3.0
-            r = sum(px[min(img.width - 1, x + 1), y][:3]) / 3.0
-            u = sum(px[x, max(0, y - 1)][:3]) / 3.0
-            d = sum(px[x, min(img.height - 1, y + 1)][:3]) / 3.0
-            nx = max(0, min(255, int(128 + (left - r) * 1.6)))
-            ny = max(0, min(255, int(128 + (u - d) * 1.6)))
-            dst[x, y] = (nx, ny, 255, 255)
-    return out
 
 
 def build_theme(theme_id: str, pal: dict) -> None:
@@ -58,9 +48,9 @@ def build_theme(theme_id: str, pal: dict) -> None:
         pd.rectangle((x + 12, 12, x + 52, 52), fill=(*pal["wall"], 255), outline=pal["trim"], width=2)
         pd.ellipse((x + 24, 24, x + 40, 40), fill=pal["trim"])
     floor.save(d / "floor_atlas.png")
-    normal_map(floor).save(d / "floor_atlas_n.png")
+    normal_map_from_albedo(floor).save(d / "floor_atlas_n.png")
     wall.save(d / "wall_atlas.png")
-    normal_map(wall).save(d / "wall_atlas_n.png")
+    normal_map_from_albedo(wall).save(d / "wall_atlas_n.png")
     props.save(d / "props_atlas.png")
     # Provenance is per file (M3): every atlas this tool generates is
     # procedural. tools/pack_cc0_themes.py later overwrites only the two

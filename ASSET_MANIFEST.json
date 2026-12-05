@@ -46,13 +46,13 @@
     },
     {
       "path": "themes/ancestral_crypt/wall_atlas_n.png",
-      "bytes": 484,
+      "bytes": 511,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "fc7ae2da7c1eb72ebfeece58745a9d9d7c7d9b19e470844fa4e0fa7080d54483",
+      "sha256": "206c0bc79d973edc995fda0cf34b42e69f97cf8f895ee9fcfd8120118fd37672",
       "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
@@ -101,13 +101,13 @@
     },
     {
       "path": "themes/bank_vault/wall_atlas_n.png",
-      "bytes": 484,
+      "bytes": 511,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "cce44e154c4b2f99bbe00d98493d7a99fb03f105535ddbfb0af9aca0fe6a2674",
+      "sha256": "008b12cd8afbb630b5185fabd0c59a904cedea2e4408c9a7be7012dfe9a5d416",
       "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
@@ -156,13 +156,13 @@
     },
     {
       "path": "themes/industrial_warehouse/wall_atlas_n.png",
-      "bytes": 484,
+      "bytes": 511,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "76d7232bbdea508377204f997d0427f6662df580e0648ac910b88fd6db84f76c",
+      "sha256": "f7136c724574ce49afefcaac2cbf904dcdc6b2ae2ff4786936c0cddb2b0e7f59",
       "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
@@ -211,13 +211,13 @@
     },
     {
       "path": "themes/moonbase_lab/wall_atlas_n.png",
-      "bytes": 484,
+      "bytes": 511,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "0256083caca6f6300ad83f85cb7b2b4656e628edc6bec30e6c6d21f006479953",
+      "sha256": "f7136c724574ce49afefcaac2cbf904dcdc6b2ae2ff4786936c0cddb2b0e7f59",
       "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
@@ -266,13 +266,13 @@
     },
     {
       "path": "themes/tactical_compound/wall_atlas_n.png",
-      "bytes": 487,
+      "bytes": 511,
       "dimensions": [
         256,
         64
       ],
       "rgba": true,
-      "sha256": "0a4bc408545724bf5003b74657d5a60a27be854d2b19d7ed992b635a9a27cf85",
+      "sha256": "f2f3043e9e087114e011525e34422023d1844fd654bf3ffb994851160292746d",
       "provenance": "ORIGINAL_PROCEDURAL"
     },
     {

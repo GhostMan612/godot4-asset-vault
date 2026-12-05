@@ -23,9 +23,13 @@ earlier whole-theme `CC0_CURATED` labels overstated this (M3):
   the theme palette. They were never CC0 art.
 
 Normal maps are generated locally from the CC0 albedo via central-difference
-gradients (left/right and up/down neighbour luminance differences). The normal-map strength differs by tool:
-`tools/pack_cc0_themes.py` uses 2.0 for the CC0 atlases, while
-`tools/build_theme_packs.py` uses 1.6 for the procedural themes. Other vault
+gradients (left/right and up/down neighbour luminance differences). Since
+P43 there is one theme normal-map implementation and one strength:
+`studio_service.image_utils.normal_map_from_albedo` with
+`NORMAL_MAP_STRENGTH = 2.0`, used by both `tools/pack_cc0_themes.py` and
+`tools/build_theme_packs.py` (before P43 the procedural themes used 1.6
+with an RGB-average height; the five `wall_atlas_n.png` files were
+regenerated at 2.0/L-channel in that PR). Other vault
 content is ORIGINAL_PROCEDURAL or CC0/MIT as recorded in `ASSET_MANIFEST.json` and
 `THIRD_PARTY_LICENSES.md`. No unclear-license art is redistributed.
 
@@ -60,7 +64,10 @@ whose pixels differ from the committed sheets (e.g. all 12 defect-roster
 sheet PNGs, the Pathfinder HUD sheet/pieces, and all 6 8-direction unit
 atlas PNGs) — the committed art was packed with a different pipeline
 version or raw export. The `.tres` writers are deterministic and
-byte-identical; the PNGs are not re-emitted by this PR.
+byte-identical; the PNGs are not re-emitted by this PR. Re-running
+`tools/bootstrap_vault.py` also regenerates SFX WAVs differing by at most
+1 LSB per sample: the shared writer rounds to nearest, where the old
+bootstrap writer truncated.
 
 Pathfinder HUD naming: the 27 Nov 2026 refresh renamed the HUD pieces to
 `eldritch_hud_piece_XX.png` (matching `pack_manifest.json` and the showcase)

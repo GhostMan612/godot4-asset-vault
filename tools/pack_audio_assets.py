@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import sys
 import wave
 from pathlib import Path
@@ -28,6 +27,7 @@ if str(ROOT) not in sys.path:
 
 # Path sandbox + GDScript escaping (M37). studio_service.path_sandbox is
 # stdlib-only, so this standalone tool can import it once ROOT is on sys.path.
+from studio_service.image_utils import db_to_linear, linear_to_db, write_wav_mono
 from studio_service.path_sandbox import (
     escape_gdscript_string,
     join_under,
@@ -52,24 +52,6 @@ def load_wav(path: Path) -> tuple[np.ndarray, int, int]:
     if channels > 1:
         pcm = pcm.reshape(-1, channels)
     return pcm, rate, channels
-
-
-def write_wav(path: Path, audio: np.ndarray, rate: int) -> None:
-    pcm = np.clip(audio, -1.0, 1.0)
-    pcm = np.rint(pcm * 32767.0).astype("<i2")
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1 if pcm.ndim == 1 else pcm.shape[1])
-        wf.setsampwidth(2)
-        wf.setframerate(rate)
-        wf.writeframes(pcm.tobytes())
-
-
-def db_to_linear(db: float) -> float:
-    return 10.0 ** (db / 20.0)
-
-
-def linear_to_db(value: float) -> float:
-    return 20.0 * math.log10(max(value, 1e-9))
 
 
 def process_cue(audio: np.ndarray, rate: int, target_peak_db: float, fade_ms: int, loop: bool) -> np.ndarray:
@@ -251,7 +233,7 @@ def main() -> int:
             bool(cue.get("loop", False)),
         )
         target = join_under(out_dir, f"{cue_id}.wav")
-        write_wav(target, processed, rate)
+        write_wav_mono(target, processed, rate)
 
         digest = hashlib.sha256(target.read_bytes()).hexdigest()[:16]
         record = {
