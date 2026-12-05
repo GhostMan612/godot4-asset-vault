@@ -164,7 +164,7 @@ def update_license_section(records: list[dict]) -> None:
     for rec in records:
         lines.append(
             f'| `{rec["id"]}` | {rec["role"]} | {rec["license"]} | '
-            f'{rec["source_url"]} | {rec["bus"]} |'
+            f'{rec["source_url"] or rec["source"]} | {rec["bus"]} |'
         )
     lines.append(AUDIO_SECTION_END)
     block = "\n".join(lines) + "\n"
@@ -248,9 +248,19 @@ def main() -> int:
             "peak_db": round(linear_to_db(float(np.max(np.abs(processed)))), 2),
             "rms_db": round(linear_to_db(float(np.sqrt(np.mean(np.square(processed))))), 2),
             "sha256_16": digest,
-            "license": cue.get("license", "CC0-1.0"),
-            "source_url": cue.get("source_url", "local procedural generation"),
+            # A cue with no license field in the cue sheet has an UNKNOWN
+            # license. It must never be given a license label by default:
+            # the old default invented a public-domain label here (M4) and
+            # no license is recorded for these cues anywhere in the repo.
+            "license": cue.get("license") or "UNKNOWN",
+            "source_url": cue.get("source_url") or "",
         }
+        if record["license"] == "UNKNOWN":
+            print(
+                f'WARNING: cue {cue_id} has no license field in the cue sheet; '
+                "recorded as UNKNOWN (no default license is applied)",
+                file=sys.stderr,
+            )
         records.append(record)
         print(f'PACKED: {cue["id"]} -> {record["target"]} ({record["duration"]}s, {record["peak_db"]} dBFS)')
 

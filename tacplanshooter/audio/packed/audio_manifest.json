@@ -1,6 +1,6 @@
 {
   "pack": "tacplanshooter",
-  "cue_sheet": "audio\\cue_sheet.json",
+  "cue_sheet": "audio/cue_sheet.json",
   "cue_sheet_sha256": "b68752be7ab9ac92",
   "buses": [
     {
@@ -38,8 +38,8 @@
       "peak_db": -1.5,
       "rms_db": -13.99,
       "sha256_16": "7d9e99f486712b61",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     },
     {
       "id": "sfx_door_unlock",
@@ -54,8 +54,8 @@
       "peak_db": -1.5,
       "rms_db": -10.91,
       "sha256_16": "8d6e1e2971d3fdb4",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     },
     {
       "id": "sfx_flashbang_pop",
@@ -70,8 +70,8 @@
       "peak_db": -1.5,
       "rms_db": -17.25,
       "sha256_16": "1740baf99235e704",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     },
     {
       "id": "sfx_suppressed_shot",
@@ -86,8 +86,8 @@
       "peak_db": -2.0,
       "rms_db": -18.54,
       "sha256_16": "9afcfb0426585822",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     },
     {
       "id": "ui_click_tactical",
@@ -102,8 +102,8 @@
       "peak_db": -3.63,
       "rms_db": -14.82,
       "sha256_16": "3e9c22df9fb2bcee",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     },
     {
       "id": "ui_confirm_go",
@@ -118,8 +118,8 @@
       "peak_db": -3.27,
       "rms_db": -13.18,
       "sha256_16": "32b38f6c14badac1",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     },
     {
       "id": "ui_error_blocked",
@@ -134,8 +134,8 @@
       "peak_db": -4.54,
       "rms_db": -15.09,
       "sha256_16": "67fe224c3005f0cc",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     },
     {
       "id": "ui_waypoint_place",
@@ -150,8 +150,8 @@
       "peak_db": -3.43,
       "rms_db": -16.27,
       "sha256_16": "779534bc6868d4a6",
-      "license": "CC0-1.0",
-      "source_url": "local procedural generation"
+      "license": "UNKNOWN",
+      "source_url": ""
     }
   ]
 }
