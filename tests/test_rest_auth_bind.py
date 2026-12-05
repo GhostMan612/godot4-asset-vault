@@ -1,0 +1,352 @@
+"""Tests for P32 (M21, m20, m21, m22): REST auth, bind, caps, output_dir.
+
+- forge_status discloses no local paths or service URLs and never
+  the API key itself (only whether one is set).
+- Opt-in VAULT_API_KEY: /api/v1/* returns 401 without it when set,
+  200 with X-Vault-API-Key or Authorization: Bearer; /health stays
+  open.
+- Bodies over 1 MiB return 413, not 500.
+- output_dir is honoured on the asset endpoints (sandboxed; escapes
+  are 422); the download URL is only advertised under BUNDLES_DIR.
+- The server binds the configured host/port (subprocess smoke test).
+- try_tcs_rest_audio rejects over-cap responses instead of
+  buffering them.
+"""
+
+import dataclasses
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+
+from studio_service import forge_pipeline
+from studio_service import tcs_audio_bridge as tcs_bridge
+from studio_service import vault_rest_api
+from studio_service.foundry_config import FoundryConfig
+
+
+def _cfg(**overrides):
+    return dataclasses.replace(FoundryConfig(), **overrides)
+
+
+class ForgeStatusPrivacyTests(unittest.TestCase):
+    def test_no_local_paths_or_urls(self):
+        status = forge_pipeline.forge_status(_cfg())
+        self.assertEqual(status["status"], "ok")
+        self.assertNotIn("forge_root", status)
+        self.assertNotIn("default_output", status)
+        config = status["config"]
+        for key in (
+            "venv_hub_dir",
+            "ollama_models_dir",
+            "tcs_repo_dir",
+            "ollama_url",
+            "tcs_api_url",
+            "comfyui_url",
+            "vault_api_key",
+        ):
+            self.assertNotIn(key, config, key)
+        for key in (
+            "venv_hub_dir_exists",
+            "ollama_models_dir_exists",
+            "tcs_repo_dir_exists",
+            "vault_api_key_set",
+        ):
+            self.assertIn(key, config, key)
+        self.assertFalse(config["vault_api_key_set"])
+        # No raw filesystem path anywhere in the public config.
+        for value in config.values():
+            if isinstance(value, str):
+                self.assertNotIn(":\\", value)
+                self.assertFalse(value.startswith("/"), value)
+
+    def test_api_key_reported_only_as_set(self):
+        status = forge_pipeline.forge_status(
+            _cfg(vault_api_key="super-secret-value")
+        )
+        self.assertTrue(status["config"]["vault_api_key_set"])
+        self.assertNotIn("super-secret-value", json.dumps(status))
+
+
+class RestAuthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="vault_rest_auth_")
+        cls._bundles = Path(cls._tmp.name) / "bundles"
+        cls._bundles.mkdir()
+        cls._patcher = mock.patch.object(
+            vault_rest_api, "BUNDLES_DIR", cls._bundles
+        )
+        cls._patcher.start()
+        cls._server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), vault_rest_api.VaultAPIHandler
+        )
+        cls.port = cls._server.server_address[1]
+        cls._thread = threading.Thread(
+            target=cls._server.serve_forever, daemon=True
+        )
+        cls._thread.start()
+        cls._old_key = vault_rest_api.VaultAPIHandler.api_key
+        vault_rest_api.VaultAPIHandler.api_key = "test-key-123"
+
+    @classmethod
+    def tearDownClass(cls):
+        vault_rest_api.VaultAPIHandler.api_key = cls._old_key
+        cls._server.shutdown()
+        cls._server.server_close()
+        cls._patcher.stop()
+        cls._tmp.cleanup()
+
+    def _get(self, path, headers=None):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", headers=headers or {}
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_status_without_key_is_401(self):
+        code, payload = self._get("/api/v1/forge/status")
+        self.assertEqual(code, 401)
+        self.assertEqual(payload["status"], "error")
+
+    def test_status_with_header_key_is_200(self):
+        code, payload = self._get(
+            "/api/v1/forge/status", {"X-Vault-API-Key": "test-key-123"}
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["status"], "ok")
+
+    def test_status_with_bearer_is_200(self):
+        code, payload = self._get(
+            "/api/v1/forge/status",
+            {"Authorization": "Bearer test-key-123"},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["status"], "ok")
+
+    def test_status_with_wrong_key_is_401(self):
+        code, _ = self._get(
+            "/api/v1/forge/status", {"X-Vault-API-Key": "nope"}
+        )
+        self.assertEqual(code, 401)
+
+    def test_health_stays_open(self):
+        code, payload = self._get("/health")
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["status"], "ok")
+
+
+class RestBodyCapTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="vault_rest_cap_")
+        cls._bundles = Path(cls._tmp.name) / "bundles"
+        cls._bundles.mkdir()
+        cls._patcher = mock.patch.object(
+            vault_rest_api, "BUNDLES_DIR", cls._bundles
+        )
+        cls._patcher.start()
+        cls._server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), vault_rest_api.VaultAPIHandler
+        )
+        cls.port = cls._server.server_address[1]
+        cls._thread = threading.Thread(
+            target=cls._server.serve_forever, daemon=True
+        )
+        cls._thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._server.shutdown()
+        cls._server.server_close()
+        cls._patcher.stop()
+        cls._tmp.cleanup()
+
+    def test_oversize_body_is_413(self):
+        body = b"x" * (vault_rest_api.MAX_BODY_BYTES + 1)
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/v1/assets/bgm",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                code, payload = resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            code, payload = exc.code, json.loads(exc.read().decode("utf-8"))
+        self.assertEqual(code, 413)
+        self.assertEqual(payload["status"], "error")
+
+
+class RestOutputDirTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # No BUNDLES_DIR patch here: sandboxed output_dir resolves
+        # against the real repo root, and the download-URL check needs
+        # the real BUNDLES_DIR (generated_bundles/) to agree.
+        cls._server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), vault_rest_api.VaultAPIHandler
+        )
+        cls.port = cls._server.server_address[1]
+        cls._thread = threading.Thread(
+            target=cls._server.serve_forever, daemon=True
+        )
+        cls._thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._server.shutdown()
+        cls._server.server_close()
+        shutil.rmtree(ROOT / "generated_bundles" / "test-p32", ignore_errors=True)
+        shutil.rmtree(ROOT / "vault_test_out", ignore_errors=True)
+
+    def _post(self, path, body):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_output_dir_inside_bundles_honoured_with_url(self):
+        code, payload = self._post(
+            "/api/v1/assets/sfx",
+            {"kind": "tap", "output_dir": "generated_bundles/test-p32"},
+        )
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["status"], "ok")
+        self.assertTrue(
+            (ROOT / "generated_bundles" / "test-p32" / "sfx_tap.wav").exists()
+        )
+        self.assertIn("download_url", payload)
+        shutil.rmtree(ROOT / "generated_bundles" / "test-p32", ignore_errors=True)
+
+    def test_output_dir_outside_bundles_has_no_url(self):
+        code, payload = self._post(
+            "/api/v1/assets/sfx",
+            {"kind": "tap", "output_dir": "vault_test_out"},
+        )
+        self.assertEqual(code, 200, payload)
+        self.assertTrue((ROOT / "vault_test_out" / "sfx_tap.wav").exists())
+        self.assertNotIn("download_url", payload)
+
+    def test_output_dir_escape_is_422(self):
+        code, payload = self._post(
+            "/api/v1/assets/sfx",
+            {"kind": "tap", "output_dir": "../evil"},
+        )
+        self.assertEqual(code, 422)
+        self.assertEqual(payload["status"], "error")
+
+
+class ServerBindTests(unittest.TestCase):
+    def test_binds_configured_host_and_port(self):
+        env = dict(os.environ)
+        env["VAULT_API_HOST"] = "127.0.0.1"
+        env["VAULT_API_PORT"] = "18787"
+        proc = subprocess.Popen(
+            # -u: unbuffered, or the "listening" line sits in the
+            # child's pipe buffer and readline() blocks forever.
+            [sys.executable, "-u", "studio_service/vault_rest_api.py"],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            deadline = time.time() + 15
+            line = ""
+            while time.time() < deadline:
+                line = proc.stdout.readline()
+                if "listening on http://127.0.0.1:18787" in line:
+                    break
+            self.assertIn("18787", line)
+            with urllib.request.urlopen(
+                "http://127.0.0.1:18787/health", timeout=5
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+class TcsRestCapTests(unittest.TestCase):
+    def _fake_response(self, body: bytes):
+        class FakeResp:
+            headers = {"Content-Type": "audio/wav"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, n=-1):
+                return body if n < 0 else body[:n]
+
+        return FakeResp()
+
+    def test_over_cap_response_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.wav"
+            with mock.patch.object(
+                tcs_bridge, "MAX_TCS_REST_BYTES", 100
+            ):
+                with mock.patch.object(
+                    tcs_bridge.urllib.request,
+                    "urlopen",
+                    return_value=self._fake_response(b"RIFF" + b"x" * 200),
+                ):
+                    self.assertIsNone(
+                        tcs_bridge.try_tcs_rest_audio(
+                            "prompt", "sfx", 1.0, out
+                        )
+                    )
+            self.assertFalse(out.exists())
+
+    def test_under_cap_response_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.wav"
+            with mock.patch.object(
+                tcs_bridge, "MAX_TCS_REST_BYTES", 100
+            ):
+                with mock.patch.object(
+                    tcs_bridge.urllib.request,
+                    "urlopen",
+                    return_value=self._fake_response(b"RIFF" + b"x" * 10),
+                ):
+                    res = tcs_bridge.try_tcs_rest_audio(
+                        "prompt", "sfx", 1.0, out
+                    )
+            self.assertIsNotNone(res)
+            self.assertTrue(out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

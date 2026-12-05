@@ -38,6 +38,11 @@ class FoundryConfig:
     image_backend: str = os.environ.get("IMAGE_BACKEND", "auto")
     vault_api_host: str = os.environ.get("VAULT_API_HOST", "127.0.0.1")
     vault_api_port: int = int(os.environ.get("VAULT_API_PORT", "8787"))
+    # Opt-in REST API key (M21/P32): when set, /api/v1/* requires
+    # `X-Vault-API-Key: <key>` or `Authorization: Bearer <key>`.
+    # Empty (the default) means localhost-only, no auth — the server
+    # must never be bound to 0.0.0.0 without a key (main() warns).
+    vault_api_key: str = os.environ.get("VAULT_API_KEY", "")
 
 
 def _probe_http(url: str, timeout: float = 2.0) -> bool:

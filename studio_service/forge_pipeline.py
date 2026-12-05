@@ -31,6 +31,8 @@ from studio_service.android_apk_bundle import (
     synthesize_bgm_loop,
     synthesize_ui_sfx,
 )
+from dataclasses import asdict
+
 from studio_service.foundry_config import FoundryConfig, check_environment
 from studio_service.image_forge import (
     FORGE_DIR,
@@ -48,8 +50,34 @@ DEFAULT_SFX = ("tap", "swipe", "confirm", "back", "error", "unlock")
 DEFAULT_BGM = ("title_theme", "menu_ambient", "gameplay_bgm")
 
 
+def _public_config(cfg: FoundryConfig) -> dict:
+    """The forge_status config block, with secrets and local paths
+    stripped (M21/P32).
+
+    Local-path fields become ``<field>_exists`` booleans; service URLs
+    are dropped (liveness lives in the ``services`` block); the API
+    key is reported only as whether one is set — never its value.
+    """
+    raw = asdict(cfg)
+    out: dict = {}
+    for key, value in raw.items():
+        if key in ("venv_hub_dir", "ollama_models_dir", "tcs_repo_dir"):
+            out[f"{key}_exists"] = Path(value).exists()
+        elif key in ("ollama_url", "tcs_api_url", "comfyui_url"):
+            continue
+        elif key == "vault_api_key":
+            out["vault_api_key_set"] = bool(value)
+        else:
+            out[key] = value
+    return out
+
+
 def forge_status(cfg: FoundryConfig | None = None) -> dict:
-    """Report forge readiness: local paths, live services and available backends."""
+    """Report forge readiness: live services and available backends.
+
+    No local paths are disclosed (M21/P32): the unauthenticated
+    status endpoint must not leak install paths or service URLs.
+    """
     c = cfg or FoundryConfig()
     env = check_environment(c)
     tcs = probe_tcs(c)
@@ -58,9 +86,7 @@ def forge_status(cfg: FoundryConfig | None = None) -> dict:
     auto_backend = choose_backend("auto", c)
     return {
         "status": "ok",
-        "forge_root": str(ROOT),
-        "default_output": str(FORGE_DIR),
-        "config": env["config"],
+        "config": _public_config(c),
         "paths": env["paths"],
         "services": env["services"],
         "tcs": {

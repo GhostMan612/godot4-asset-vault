@@ -58,7 +58,14 @@ python tools/audio_studio_mcp_server.py --http --port 8790
 ```
 
 The REST forge API is also available on `127.0.0.1:8787`
-(`python studio_service/vault_rest_api.py`).
+(`python studio_service/vault_rest_api.py`). Host and port come from
+`VAULT_API_HOST` / `VAULT_API_PORT` (CLI `--host` / `--port` override).
+Bodies are capped at 1 MiB (413 over the cap); bad input returns 422.
+Opt-in auth: set `VAULT_API_KEY` and every `/api/v1/*` call must send
+`X-Vault-API-Key: <key>` or `Authorization: Bearer <key>` (401 without
+it); `/health` stays open. Never bind a non-localhost address without
+a key — the server prints a warning and the forge would be an
+unauthenticated arbitrary-write endpoint on the LAN.
 
 ## 2. Tool catalog (20 tools)
 
@@ -191,6 +198,7 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | `TCS_API_URL` | `http://127.0.0.1:8000` | TCS REST |
 | `TCS_DAW_HOST` / `TCS_DAW_PORT` | `127.0.0.1` / `9450` | DAW IPC |
 | `VAULT_API_HOST` / `VAULT_API_PORT` | `127.0.0.1` / `8787` | REST forge |
+| `VAULT_API_KEY` | unset (no auth) | REST forge API key (401 without it) |
 | `VENV_HUB_DIR` | `C:\venv-hub` | shared Python env |
 
 ## 7. Design rule

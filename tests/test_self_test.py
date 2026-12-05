@@ -94,7 +94,7 @@ class TestSelfTestFailurePaths(unittest.TestCase):
     def test_forge_status_not_ok_fails(self):
         def mutate(response):
             payload = _payload_of(response)
-            if "forge_root" in payload:  # only the forge_status call
+            if "image_backends" in payload:  # only the forge_status call
                 payload["status"] = "error"
                 _set_payload(response, payload)
 

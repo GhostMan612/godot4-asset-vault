@@ -23,10 +23,55 @@ from studio_service.android_apk_bundle import (
     synthesize_ui_sfx,
 )
 from studio_service.forge_pipeline import forge_audio_pack, forge_full_package, forge_status
+from studio_service.foundry_config import FoundryConfig
 from studio_service.image_forge import forge_backgrounds, forge_splash_screens, forge_sprite_package, forge_ui_kit
+from studio_service.path_sandbox import sandboxed_path
+
+# Max JSON request body: forge calls are small; anything bigger is a
+# mistake or an abuse attempt (m22). Oversize bodies get 413.
+MAX_BODY_BYTES = 1_048_576
+
+
+class RequestBodyTooLarge(ValueError):
+    """Raised when Content-Length exceeds MAX_BODY_BYTES."""
+
+
+def _download_url(out_path: Path) -> str | None:
+    """Download URL for a file under BUNDLES_DIR, else None.
+
+    Files written to a caller-supplied output_dir outside the bundles
+    dir cannot be served by /api/v1/bundles/<name>, so no URL is
+    advertised for them (m20).
+    """
+    try:
+        out_path.resolve().relative_to(BUNDLES_DIR.resolve())
+    except ValueError:
+        return None
+    return f"/api/v1/bundles/{out_path.name}"
 
 
 class VaultAPIHandler(BaseHTTPRequestHandler):
+    # Set by main(): the configured VAULT_API_KEY ("" = no auth).
+    api_key: str = ""
+
+    def _require_auth(self) -> bool:
+        """Opt-in API key (M21/P32): when a key is configured, /api/v1/*
+        requires `X-Vault-API-Key: <key>` or `Authorization: Bearer
+        <key>`. /health stays open for liveness probes. Returns True
+        when the request may proceed."""
+        if not self.api_key:
+            return True
+        if self.path == "/health" or self.path.startswith("/health?"):
+            return True
+        header = (self.headers.get("X-Vault-API-Key") or "").strip()
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            auth = auth[7:].strip()
+        if header == self.api_key or auth == self.api_key:
+            return True
+        self._send_json(401, {"status": "error", "error": "unauthorized"})
+        return False
+
     def _send_json(self, code: int, payload: dict) -> None:
         raw = json.dumps(payload, indent=2).encode("utf-8")
         self.send_response(code)
@@ -52,6 +97,10 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         client error, never a 500.
         """
         length = int(self.headers.get("Content-Length", "0"))
+        if length > MAX_BODY_BYTES:
+            raise RequestBodyTooLarge(
+                f"request body is {length} bytes, over the {MAX_BODY_BYTES} byte cap"
+            )
         if length <= 0:
             return {}
         data = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -60,6 +109,8 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self) -> None:
+        if not self._require_auth():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/health":
             self._send_json(200, {"status": "ok", "service": "godot4-asset-vault-forge"})
@@ -79,10 +130,15 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"status": "error", "error": "not_found"})
 
     def do_POST(self) -> None:
+        if not self._require_auth():
+            return
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
         try:
             body = self._read_json_body()
+        except RequestBodyTooLarge as exc:
+            self._send_json(413, {"status": "error", "error": str(exc)})
+            return
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             # Bad input is a client error (M31): 422, never 500.
             self._send_json(422, {"status": "error", "error": f"invalid request body: {exc}"})
@@ -94,8 +150,15 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
                     package_id=body.get("package_id", "com.sovereign.app"),
                     genre=body.get("genre", "tactical"),
                     brief=body.get("brief", ""),
+                    # m20: output_dir is honoured (sandboxed inside
+                    # generate_android_apk_package); the download URL
+                    # is only advertised when the zip lands under
+                    # BUNDLES_DIR.
+                    output_dir=body.get("output_dir"),
                 )
-                result["download_url"] = f"/api/v1/bundles/{result['zip_name']}"
+                url = _download_url(Path(result["zip_path"]))
+                if url is not None:
+                    result["download_url"] = url
                 if qs.get("download", ["false"])[0].lower() == "true":
                     self._send_file(Path(result["zip_path"]), "application/zip")
                     return
@@ -104,7 +167,12 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
 
             if parsed.path == "/api/v1/assets/background":
                 slug = slugify(body.get("name", "custom_bg"))
-                out_path = BUNDLES_DIR / f"{slug}.png"
+                out_dir = (
+                    sandboxed_path(str(body["output_dir"]), ROOT)
+                    if body.get("output_dir")
+                    else BUNDLES_DIR
+                )
+                out_path = out_dir / f"{slug}.png"
                 res = generate_background_asset(
                     app_name=body.get("app_name", "SovereignApp"),
                     theme_prompt=body.get("prompt", "dark gothic archive"),
@@ -112,24 +180,40 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
                     height=int(body.get("height", 1920)),
                     output_path=out_path,
                 )
-                res["download_url"] = f"/api/v1/bundles/{out_path.name}"
+                url = _download_url(out_path)
+                if url is not None:
+                    res["download_url"] = url
                 self._send_json(200, res)
                 return
 
             if parsed.path == "/api/v1/assets/sfx":
                 kind = body.get("kind", "tap")
-                out_path = BUNDLES_DIR / f"sfx_{slugify(kind)}.wav"
+                out_dir = (
+                    sandboxed_path(str(body["output_dir"]), ROOT)
+                    if body.get("output_dir")
+                    else BUNDLES_DIR
+                )
+                out_path = out_dir / f"sfx_{slugify(kind)}.wav"
                 res = synthesize_ui_sfx(kind, out_path)
-                res["download_url"] = f"/api/v1/bundles/{out_path.name}"
+                url = _download_url(out_path)
+                if url is not None:
+                    res["download_url"] = url
                 self._send_json(200, res)
                 return
 
             if parsed.path == "/api/v1/assets/bgm":
                 track = body.get("track_type", "title_theme")
                 dur = float(body.get("duration_s", 8.0))
-                out_path = BUNDLES_DIR / f"bgm_{slugify(track)}.wav"
+                out_dir = (
+                    sandboxed_path(str(body["output_dir"]), ROOT)
+                    if body.get("output_dir")
+                    else BUNDLES_DIR
+                )
+                out_path = out_dir / f"bgm_{slugify(track)}.wav"
                 res = synthesize_bgm_loop(track, out_path, duration_s=dur)
-                res["download_url"] = f"/api/v1/bundles/{out_path.name}"
+                url = _download_url(out_path)
+                if url is not None:
+                    res["download_url"] = url
                 self._send_json(200, res)
                 return
 
@@ -224,8 +308,13 @@ def run_self_test() -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Godot4 Asset Vault REST Foundry Server.")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8787)
+    # Host/port default from FoundryConfig (M21): the server used to
+    # bind argparse defaults and never consult the config, so
+    # VAULT_API_HOST/VAULT_API_PORT were dead knobs. CLI flags still
+    # override the config when given.
+    cfg = FoundryConfig()
+    parser.add_argument("--host", default=None)
+    parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -233,9 +322,22 @@ def main() -> int:
         print(json.dumps(run_self_test(), indent=2))
         return 0
 
+    host = args.host or cfg.vault_api_host
+    port = args.port if args.port is not None else cfg.vault_api_port
+    if host not in ("127.0.0.1", "localhost", "::1") and not cfg.vault_api_key:
+        # Binding a LAN/wildcard address with no auth exposes an
+        # unauthenticated arbitrary-write forge (M21): refuse to do
+        # it silently.
+        print(
+            "WARNING: binding a non-localhost address with no VAULT_API_KEY "
+            "set — the forge API will be unauthenticated on the LAN. "
+            "Set VAULT_API_KEY or bind 127.0.0.1.",
+            file=sys.stderr,
+        )
     BUNDLES_DIR.mkdir(parents=True, exist_ok=True)
-    server = ThreadingHTTPServer((args.host, args.port), VaultAPIHandler)
-    print(f"Vault Foundry REST API listening on http://{args.host}:{args.port}")
+    VaultAPIHandler.api_key = cfg.vault_api_key
+    server = ThreadingHTTPServer((host, port), VaultAPIHandler)
+    print(f"Vault Foundry REST API listening on http://{host}:{port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
