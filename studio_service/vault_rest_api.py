@@ -45,10 +45,19 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _read_json_body(self) -> dict:
+        """Read the request body as a JSON object (M31).
+
+        Malformed JSON, a non-object body, or a garbage Content-Length
+        raises ValueError, which do_POST maps to 422 — bad input is a
+        client error, never a 500.
+        """
         length = int(self.headers.get("Content-Length", "0"))
         if length <= 0:
             return {}
-        return json.loads(self.rfile.read(length).decode("utf-8"))
+        data = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("request body must be a JSON object")
+        return data
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -65,15 +74,20 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
                 ctype = "application/zip" if target.suffix == ".zip" else "application/octet-stream"
                 self._send_file(target, ctype)
                 return
-            self._send_json(404, {"error": "bundle_not_found"})
+            self._send_json(404, {"status": "error", "error": "bundle_not_found"})
             return
-        self._send_json(404, {"error": "not_found"})
+        self._send_json(404, {"status": "error", "error": "not_found"})
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
         try:
             body = self._read_json_body()
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            # Bad input is a client error (M31): 422, never 500.
+            self._send_json(422, {"status": "error", "error": f"invalid request body: {exc}"})
+            return
+        try:
             if parsed.path == "/api/v1/android/apk-bundle":
                 result = generate_android_apk_package(
                     app_name=body.get("app_name", "SovereignApp"),
@@ -179,9 +193,14 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
                 ))
                 return
 
-            self._send_json(404, {"error": "not_found"})
+            self._send_json(404, {"status": "error", "error": "not_found"})
+        except (ValueError, TypeError) as exc:
+            # Bad input anywhere in the handlers — width="abc",
+            # duration_s="xx", seed="abc", cols="x" — is a 422 (M31),
+            # not a 500. Genuine server failures keep the 500 below.
+            self._send_json(422, {"status": "error", "error": str(exc)})
         except Exception as exc:
-            self._send_json(500, {"error": str(exc)})
+            self._send_json(500, {"status": "error", "error": str(exc)})
 
 
 def run_self_test() -> dict:

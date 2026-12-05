@@ -63,7 +63,11 @@ def handle_message(message: dict) -> dict | None:
         arguments = params.get("arguments") or {}
         try:
             data = call_tool(str(name), arguments)
-            is_error = data.get("status") == "error"
+            # One envelope (M31): isError fires on EVERY failure, not
+            # just {"status": "error"}. "backend_unavailable" is a
+            # failure, and a result with no status at all is treated as
+            # a failure (fail-closed) rather than silently passing.
+            is_error = data.get("status", "error") != "ok"
             result = {
                 "content": [{"type": "text", "text": json.dumps(data, indent=2)}],
                 "isError": is_error,

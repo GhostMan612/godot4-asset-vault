@@ -388,6 +388,8 @@ def synthesize_ui_sfx(kind: str, output_path: Path, sample_rate: int = 44100, cf
     tcs_hit = request_tcs_audio(f"crisp mobile UI {kind} sound effect", "sfx", dur, output_path, cfg=cfg, kind=kind)
     if tcs_hit is not None:
         tcs_hit["kind"] = kind
+        tcs_hit["status"] = "ok"
+        tcs_hit["degraded"] = False
         return tcs_hit
 
     t = np.linspace(0.0, dur, int(sample_rate * dur), endpoint=False, dtype=np.float64)
@@ -417,6 +419,13 @@ def synthesize_ui_sfx(kind: str, output_path: Path, sample_rate: int = 44100, cf
 
     write_wav_mono(output_path, sig, sample_rate=sample_rate, target_lufs=-16.0)
     return {
+        # One envelope (M31): every success carries status "ok"; the
+        # NumPy synth is a fallback for a down TCS, so it is marked
+        # degraded with the reason instead of looking identical to a
+        # TCS render.
+        "status": "ok",
+        "degraded": True,
+        "fallback_reason": "tcs_unavailable",
         "engine": "numpy_lufs_synth",
         "kind": kind,
         "path": str(output_path),
@@ -445,6 +454,8 @@ def synthesize_bgm_loop(
     )
     if tcs_hit is not None:
         tcs_hit["track_type"] = track_type
+        tcs_hit["status"] = "ok"
+        tcs_hit["degraded"] = False
         return tcs_hit
 
     t = np.linspace(0.0, duration_s, int(sample_rate * duration_s), endpoint=False, dtype=np.float64)
@@ -468,6 +479,11 @@ def synthesize_bgm_loop(
 
     write_wav_mono(output_path, sig, sample_rate=sample_rate, target_lufs=-16.0)
     return {
+        # One envelope (M31): see synthesize_ui_sfx — the NumPy synth
+        # is a degraded fallback for a down TCS, recorded as such.
+        "status": "ok",
+        "degraded": True,
+        "fallback_reason": "tcs_unavailable",
         "engine": "numpy_lufs_synth",
         "track_type": track_type,
         "path": str(output_path),
@@ -494,6 +510,7 @@ def generate_background_asset(
     height = clamp_dimension(height, 1920)
     pal = palette or expand_brief_via_local_llm(app_name, theme_prompt, theme_prompt, cfg=c)
     backend = c.image_backend.strip().lower()
+    backend_error: str | None = None
     if backend in ("comfyui", "diffusers", "api"):
         try:
             if backend == "api":
@@ -524,9 +541,14 @@ def generate_background_asset(
                 )
             with Image.open(output_path) as im:
                 im.convert("RGB").resize((width, height), Image.Resampling.LANCZOS).save(output_path, format="PNG")
-            return {"source": backend, "path": str(output_path), "width": width, "height": height, "meta": res}
-        except Exception:
-            pass
+            # One envelope (M31): success carries status "ok" and is
+            # explicitly not degraded.
+            return {"status": "ok", "degraded": False, "source": backend, "path": str(output_path), "width": width, "height": height, "meta": res}
+        except Exception as exc:
+            # M23: the fallback used to swallow the reason entirely.
+            # Record it so operators can tell "chose procedural" from
+            # "the backend is broken".
+            backend_error = str(exc)
 
     img = render_gradient_backdrop(
         width,
@@ -540,7 +562,22 @@ def generate_background_asset(
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(output_path, format="PNG")
-    return {"source": "procedural_fallback", "path": str(output_path), "width": width, "height": height}
+    result: dict = {
+        "status": "ok",
+        "source": "procedural_fallback",
+        "path": str(output_path),
+        "width": width,
+        "height": height,
+    }
+    if backend_error is not None:
+        # A backend was requested and failed: degraded, with the reason.
+        result["degraded"] = True
+        result["fallback_reason"] = backend_error
+    else:
+        # No backend was requested (IMAGE_BACKEND=procedural/auto with
+        # nothing up): procedural is the plan, not a degradation.
+        result["degraded"] = False
+    return result
 
 
 def validate_play_store_specs(stage_dir: Path) -> list[dict]:
