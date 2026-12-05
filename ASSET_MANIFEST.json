@@ -276,22 +276,6 @@
       "provenance": "ORIGINAL_PROCEDURAL"
     },
     {
-      "path": "vendor/cc0_topdown/dungeon/.gitattributes",
-      "bytes": 200,
-      "dimensions": null,
-      "rgba": false,
-      "sha256": "7763d242afbc805818735e165e480eed16d2750a09364454e3fb62ef3d87cfd7",
-      "provenance": "CC0"
-    },
-    {
-      "path": "vendor/cc0_topdown/dungeon/.gitignore",
-      "bytes": 166,
-      "dimensions": null,
-      "rgba": false,
-      "sha256": "e0f5b3d2195b7c7bd9fa41b816ef2cfd4ea3a69a8fc198086fe5e2dc07d5aa2a",
-      "provenance": "CC0"
-    },
-    {
       "path": "vendor/cc0_topdown/dungeon/icon.png",
       "bytes": 4377,
       "dimensions": [

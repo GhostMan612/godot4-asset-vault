@@ -49,16 +49,19 @@ PACKS = [
     {
         "name": "tacplanshooter_hd",
         "path": "tacplanshooter_hd",
-        "description": "TacPlanShooter HD 2.5D pack: CanvasTexture / TileSet / SpriteFrames resources, 8-direction unit atlases, screens and shaders.",
+        "description": "TacPlanShooter HD 2.5D pack: CanvasTexture / TileSet / SpriteFrames resources, 8-direction unit atlases, screens and shaders. Android launcher icons (android_icons/) and splash screens (screens/) are the canonical sets for the game's Android export, consumed downstream by the game repo (byte-identical copies vendored in TacPlanShooter) — no vault tool reads them.",
         "provenance": "Pre-existing sheet art + generated .tres resources; per-pack manifests in manifest_25d_hd.json and units_8dir_manifest.json.",
         "provenance_ref": "PROVENANCE.md (HD 2.5D packs), manifest_25d_hd.json",
-        "regenerate": ["python3 tools/pack_hd_25d_resources.py"],
-        "regenerate_notes": "Reproduces the .tres resources byte-identically from the sheet PNGs; the sheets themselves are pre-existing art and are NOT regenerated.",
+        "regenerate": [
+            "python3 tools/pack_hd_25d_resources.py",
+            "python3 tools/pack_8dir_sprite3d_atlas.py",
+        ],
+        "regenerate_notes": "Reproduces the .tres resources byte-identically from the sheet PNGs; the sheets themselves are pre-existing art and are NOT regenerated. pack_8dir_sprite3d_atlas.py slices the 8-direction unit atlases from tacplanshooter_hd/raw/ (KNOWN DRIFT: re-running regenerates PNGs whose pixels differ from the committed sheets; the .tres resources reproduce byte-identically).",
     },
     {
         "name": "sovereign_nodes_hd",
         "path": "sovereign_nodes_hd",
-        "description": "Sovereign Nodes HD 2.5D pack: CanvasTexture / TileSet / SpriteFrames resources, boss sheets (Grand Censor), app icons, screens and shaders.",
+        "description": "Sovereign Nodes HD 2.5D pack: CanvasTexture / TileSet / SpriteFrames resources, boss sheets (Grand Censor), app icons, screens and shaders. Android launcher icons (app_icons/) and splash screens (screens/) are the canonical sets for the game's Android export, consumed downstream — the vault is the only copy; no vault tool reads them.",
         "provenance": "Pre-existing sheet art + generated .tres resources; per-pack manifest in manifest_sovereign_nodes_hd.json and hd_expansion_manifest.json.",
         "provenance_ref": "PROVENANCE.md (HD 2.5D packs), manifest_sovereign_nodes_hd.json",
         "regenerate": ["python3 tools/pack_hd_25d_resources.py"],

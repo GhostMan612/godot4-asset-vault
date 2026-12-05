@@ -77,8 +77,27 @@ caveats are recorded in the catalog itself and in `PROVENANCE.md`:
   regenerates PNGs whose pixels differ from the committed sheets
   (packed with a different pipeline version). Do not re-run to "fix"
   the pack.
+- `tacplanshooter_hd` 8-direction unit atlases: re-running
+  `tools/pack_8dir_sprite3d_atlas.py` regenerates PNGs whose pixels
+  differ from the committed sheets (same drift class); the `.tres`
+  resources reproduce byte-identically.
 - `vendor`: regeneration re-downloads from upstream (network) — only
   from the verified sources in `THIRD_PARTY_LICENSES.md`.
+
+## Android icons and splash screens
+
+The HD packs each carry their game's Android launcher icons and
+splash screens (`tacplanshooter_hd/android_icons/` + `screens/`,
+`sovereign_nodes_hd/app_icons/` + `screens/` — 20 files: mipmap and
+adaptive icon sets plus loading/title screens). No vault tool reads
+them: they are the canonical sets for the games' Android exports,
+consumed downstream by the game repos. The TacPlanShooter set is
+byte-identical to the copy vendored in the TacPlanShooter repo; the
+Sovereign Nodes set exists only in the vault. They are kept (not
+deleted) because the masters — the 512 px launcher icons and the
+splash screens — have no regenerator in this repo; the mipmap sets
+are resizes of those masters. Do not delete them to "clean up" without
+confirming the downstream games hold copies first.
 
 ## Rebuilding the catalog
 
