@@ -1,0 +1,17 @@
+# Ruff config for the godot4-asset-vault forge (M7 CI gate).
+#
+# This is a standalone ruff.toml, NOT pyproject.toml: P37 owns dependency
+# declarations including pyproject.toml, and a separate file avoids a merge
+# conflict with that PR. Kept deliberately small: basic pyflakes/pycodestyle
+# rules only, no formatter opinions.
+#
+# E501 is ignored: the pre-existing codebase has 97 lines over 120 chars
+# (longest 425). Reformatting them is out of scope for this PR; enforce the
+# length limit once the tree is cleaned up.
+
+line-length = 120
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
