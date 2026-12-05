@@ -40,6 +40,7 @@ if str(ROOT / "tools") not in sys.path:
 from studio_service.android_apk_bundle import (
     _ollama_chat,
     _parse_llm_json_object,
+    _safe_int,
     _truncate_brief,
     expand_brief_via_local_llm,
     hex_to_rgb,
@@ -166,13 +167,15 @@ def plan_assets(
             prompt = str(item.get("prompt", f"{name} asset"))[:240]
             entry = {"name": name, "prompt": prompt}
             if key == "sprites":
-                try:
-                    entry["frames"] = min(16, max(2, int(item.get("frames", SPRITE_COLS * SPRITE_ROWS))))
-                except (TypeError, ValueError):
-                    entry["frames"] = SPRITE_COLS * SPRITE_ROWS
+                entry["frames"] = _safe_int(
+                    item.get("frames", SPRITE_COLS * SPRITE_ROWS),
+                    SPRITE_COLS * SPRITE_ROWS,
+                    2,
+                    16,
+                )
             if key == "backgrounds":
-                entry["width"] = min(2560, max(256, int(item.get("width", 1080))))
-                entry["height"] = min(2560, max(256, int(item.get("height", 1920))))
+                entry["width"] = _safe_int(item.get("width", 1080), 1080, 256, 2560)
+                entry["height"] = _safe_int(item.get("height", 1920), 1920, 256, 2560)
             cleaned.append(entry)
         if cleaned:
             plan[key] = cleaned
