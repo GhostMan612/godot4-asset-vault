@@ -22,6 +22,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import warnings
 import wave
 from pathlib import Path
 from typing import Callable
@@ -131,20 +132,39 @@ def _lin_to_db(value: float) -> float:
     return 20.0 * math.log10(max(value, 1e-9))
 
 
-def _sanitize_cues(raw_cues: object, source_dir: Path) -> list[dict]:
+def _sanitize_cues(raw_cues: object, source_dir: Path) -> tuple[list[dict], list[dict]]:
+    """Sanitize LLM-proposed cues against the WAVs actually on disk.
+
+    Returns ``(cues, dropped)``: cues whose ``source`` names a real file,
+    and the dropped entries (``{"id", "source"}``) for the caller to
+    report. M42: an unknown source is DROPPED with a warning, never
+    remapped by index — the old ``sources[idx % len(sources)]`` quietly
+    rewired an LLM-invented filename to whatever file sat at that index,
+    so a cue sheet could point at the wrong sound with no warning.
+    """
     allowed_roles = {"sfx", "ui", "vox", "bgm", "ambience"}
     allowed_buses = {"SFX", "VOX", "Music", "Ambience"}
     bus_aliases = {"UI": "SFX", "MUSIC": "Music", "SFX": "SFX", "VOX": "VOX", "AMBIENCE": "Ambience"}
     sources = sorted(p.name for p in source_dir.glob("*.wav"))
     result: list[dict] = []
+    dropped: list[dict] = []
     if not isinstance(raw_cues, list):
-        return result
+        return result, dropped
     for idx, item in enumerate(raw_cues):
         if not isinstance(item, dict):
             continue
         source = str(item.get("source", ""))
+        cue_id = str(item.get("id", "")).strip() or f"cue_{idx + 1}"
+        cue_id = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in cue_id.lower())
         if source not in sources:
-            source = sources[idx % len(sources)] if sources else str(item.get("source", ""))
+            dropped.append({"id": cue_id, "source": source})
+            warnings.warn(
+                f"dropping cue {cue_id!r}: unknown source {source!r} "
+                f"(not in {source_dir}); cue not remapped to another file",
+                UserWarning,
+                stacklevel=2,
+            )
+            continue
         role = str(item.get("role", "sfx")).lower()
         if role not in allowed_roles:
             role = "ui" if source.startswith("ui_") else "sfx"
@@ -162,8 +182,6 @@ def _sanitize_cues(raw_cues: object, source_dir: Path) -> list[dict]:
         except (TypeError, ValueError):
             fade = 2
         fade = max(0, min(20, fade))
-        cue_id = str(item.get("id", "")).strip() or f"cue_{idx + 1}"
-        cue_id = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in cue_id.lower())
         result.append(
             {
                 "id": cue_id,
@@ -175,7 +193,7 @@ def _sanitize_cues(raw_cues: object, source_dir: Path) -> list[dict]:
                 "loop": bool(item.get("loop", False)),
             }
         )
-    return result
+    return result, dropped
 
 
 def _cue_brief(brief: str) -> str:
@@ -263,6 +281,7 @@ def generate_cue_sheet(arguments: dict) -> dict:
     model = str(arguments.get("model", "qwen3.5:4b"))
 
     cue_list = None
+    dropped: list[dict] = []
     llm_used = False
     if use_llm:
         prompt = (
@@ -281,10 +300,11 @@ def generate_cue_sheet(arguments: dict) -> dict:
         if raw:
             try:
                 cleaned = raw.strip().removeprefix("```json").removesuffix("```").strip()
-                cue_list = _sanitize_cues(json.loads(cleaned).get("cues"), source_dir)
+                cue_list, dropped = _sanitize_cues(json.loads(cleaned).get("cues"), source_dir)
                 llm_used = bool(cue_list)
             except (ValueError, AttributeError):
                 cue_list = None
+                dropped = []
 
     if not cue_list:
         cue_list = []
@@ -329,6 +349,7 @@ def generate_cue_sheet(arguments: dict) -> dict:
     return {
         "status": "ok",
         "llm_used": llm_used,
+        "dropped_sources": dropped,
         "cue_sheet": sheet,
         "cue_sheet_path": _display_path(sheet_path),
     }
