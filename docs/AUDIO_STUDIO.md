@@ -83,7 +83,7 @@ as `cue_sheet` — there is no default sheet, so the stale committed
 lands in the target game's `audio/packed/` folder with:
 
 - normalized WAV clips
-- `audio_bus_layout.tres` (Music / SFX / VOX / Ambience over Master)
+- `audio_bus_layout.tres` (Master / Music / SFX / UI / VOX / Ambience; bus/0 is Master)
 - `audio_cue_registry.gd` with `has_cue()` and `stream_for()`
 - `audio_manifest.json` with deterministic hashes
 

@@ -92,8 +92,22 @@ def process_cue(audio: np.ndarray, rate: int, target_peak_db: float, fade_ms: in
 
 
 def write_bus_layout(path: Path, buses: list[dict]) -> None:
+    # M14: Godot's bus 0 is always Master — a layout that starts at bus/1
+    # leaves the project with no Master bus at all, and every send to
+    # &"Master" points at a bus that does not exist in the layout. The
+    # writer therefore guarantees bus/0 is Master: if the caller list does
+    # not start with Master, one is prepended (volume 0 dB, send Master —
+    # Godot's own serializer writes bus/0/send = &"Master"); a Master
+    # anywhere but index 0 is a config error and fails loud.
+    buses = list(buses)
+    if buses and buses[0].get("name") == "Master":
+        pass
+    elif any(b.get("name") == "Master" for b in buses):
+        raise ValueError("write_bus_layout: Master bus must be first (bus/0)")
+    else:
+        buses.insert(0, {"name": "Master", "send": "Master", "volume_db": 0.0})
     lines = ['[gd_resource type="AudioBusLayout" format=3]', "", "[resource]"]
-    for idx, bus in enumerate(buses, start=1):
+    for idx, bus in enumerate(buses):
         # Bus names/sends are interpolated into a GDScript resource: escape
         # them so a quote/backslash/newline cannot break out (M37).
         name = escape_gdscript_string(bus["name"])

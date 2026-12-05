@@ -77,8 +77,8 @@ Notes:
 | `sfx_door_unlock` | sfx | UNKNOWN | tacplanshooter/audio/sfx/sfx_door_unlock.wav | SFX |
 | `sfx_flashbang_pop` | sfx | UNKNOWN | tacplanshooter/audio/sfx/sfx_flashbang_pop.wav | SFX |
 | `sfx_suppressed_shot` | sfx | UNKNOWN | tacplanshooter/audio/sfx/sfx_suppressed_shot.wav | SFX |
-| `ui_click_tactical` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_click_tactical.wav | SFX |
-| `ui_confirm_go` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_confirm_go.wav | SFX |
-| `ui_error_blocked` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_error_blocked.wav | SFX |
-| `ui_waypoint_place` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_waypoint_place.wav | SFX |
+| `ui_click_tactical` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_click_tactical.wav | UI |
+| `ui_confirm_go` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_confirm_go.wav | UI |
+| `ui_error_blocked` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_error_blocked.wav | UI |
+| `ui_waypoint_place` | ui | UNKNOWN | tacplanshooter/audio/sfx/ui_waypoint_place.wav | UI |
 <!-- AUDIO_END -->
