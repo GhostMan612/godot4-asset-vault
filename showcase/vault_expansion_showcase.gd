@@ -28,7 +28,7 @@ var _sn_sprites: Array[AnimatedSprite2D] = []
 var _sn_anim_state: StringName = &"walk"
 var _tps_camera_pivot: Node3D = null
 var _tps_camera: Camera3D = null
-var _tps_sprites: Array[Sprite3D] = []
+var _tps_sprites: Array[Sprite3D8DirBillboard] = []
 var _auto_orbit: bool = true
 var _orbit_yaw: float = 0.0
 var _audio_player: AudioStreamPlayer = null
@@ -195,13 +195,9 @@ func _build_tacplanshooter_tab() -> Control:
 		var tex_path := String(unit["path"])
 		if not ResourceLoader.exists(tex_path):
 			continue
-		var spr := Sprite3D.new()
+		var spr := Sprite3D8DirBillboard.new()
 		spr.texture = load(tex_path) as Texture2D
-		spr.hframes = 4
-		spr.vframes = 2
 		spr.pixel_size = 0.0085
-		spr.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-		spr.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		spr.position = Vector3(float(unit["x"]), 1.05, 0.0)
 		world.add_child(spr)
 		_tps_sprites.append(spr)
@@ -211,15 +207,10 @@ func _build_tacplanshooter_tab() -> Control:
 func _update_8dir_frames() -> void:
 	if _tps_camera == null:
 		return
-	var cam_fwd := Vector2(_tps_camera.global_basis.z.x, _tps_camera.global_basis.z.z).normalized()
-	var unit_fwd := Vector2(0.0, 1.0)
-	var rel_angle := atan2(
-		cam_fwd.x * unit_fwd.y - cam_fwd.y * unit_fwd.x,
-		cam_fwd.x * unit_fwd.x + cam_fwd.y * unit_fwd.y
-	)
-	var sector := posmod(int(round(rad_to_deg(rel_angle) / 45.0)), 8)
+	# Showcase units all face south (yaw PI). The sector math lives in
+	# Sprite3D8DirBillboard — this used to duplicate it inline (M11).
 	for spr in _tps_sprites:
-		spr.frame = sector
+		spr.update_facing_for_camera(_tps_camera, PI)
 
 func _build_audio_tab() -> Control:
 	var root := VBoxContainer.new()

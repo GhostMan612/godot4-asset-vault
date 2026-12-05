@@ -2,13 +2,13 @@
 
 [ext_resource type="Texture2D" path="../../sprites/units_8dir/operative_carbine_8dir.png" id="1_diff"]
 [ext_resource type="Texture2D" path="../../sprites/units_8dir/operative_carbine_8dir_n.png" id="2_norm"]
-[ext_resource type="Texture2D" path="../../sprites/units_8dir/operative_carbine_8dir_s.png" id="3_spec"]
+[ext_resource type="Texture2D" path="../../sprites/units_8dir/operative_carbine_8dir_r.png" id="3_rough"]
 
 [resource]
 transparency = 2
 alpha_scissor_threshold = 0.5
 albedo_texture = ExtResource("1_diff")
-roughness_texture = ExtResource("3_spec")
+roughness_texture = ExtResource("3_rough")
 normal_enabled = true
 normal_texture = ExtResource("2_norm")
 texture_filter = 0
