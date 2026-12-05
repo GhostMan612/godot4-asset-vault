@@ -1,0 +1,16 @@
+# godot4-asset-vault — project metadata.
+#
+# This repo is scripts + tools, not an installable package: nothing here
+# is published to PyPI and `pip install -e .` is not supported. This
+# file exists so the dependency set has one canonical home alongside
+# requirements.txt (the file `pip install -r` and CI actually use).
+# Keep [project] dependencies in sync with requirements.txt.
+[project]
+name = "godot4-asset-vault"
+version = "0.1.0"
+description = "Godot 4 asset vault: CC0 packs, themes, and the autonomous asset forge (MCP/REST) with TCS audio and Play Store packaging."
+requires-python = ">=3.11"
+dependencies = [
+    "numpy==1.26.4",
+    "Pillow==10.2.0",
+]

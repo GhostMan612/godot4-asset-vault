@@ -10,7 +10,6 @@
   mislabelling a deterministic plan/palette as LLM-made.
 """
 
-import io
 import json
 import unittest
 from unittest import mock

@@ -35,7 +35,6 @@ from dataclasses import asdict
 
 from studio_service.foundry_config import FoundryConfig, check_environment
 from studio_service.image_forge import (
-    FORGE_DIR,
     forge_backgrounds,
     forge_splash_screens,
     forge_sprite_package,

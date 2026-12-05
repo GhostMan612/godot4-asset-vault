@@ -27,11 +27,11 @@ def normal_map(img: Image.Image) -> Image.Image:
     dst = out.load()
     for y in range(img.height):
         for x in range(img.width):
-            l = sum(px[max(0, x - 1), y][:3]) / 3.0
+            left = sum(px[max(0, x - 1), y][:3]) / 3.0
             r = sum(px[min(img.width - 1, x + 1), y][:3]) / 3.0
             u = sum(px[x, max(0, y - 1)][:3]) / 3.0
             d = sum(px[x, min(img.height - 1, y + 1)][:3]) / 3.0
-            nx = max(0, min(255, int(128 + (l - r) * 1.6)))
+            nx = max(0, min(255, int(128 + (left - r) * 1.6)))
             ny = max(0, min(255, int(128 + (u - d) * 1.6)))
             dst[x, y] = (nx, ny, 255, 255)
     return out

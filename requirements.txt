@@ -1,0 +1,16 @@
+# godot4-asset-vault — runtime dependencies (M32).
+#
+# Install:  pip install -r requirements.txt
+# Pins are the versions verified on the build VM (Python 3.12) and in CI.
+# Keep in sync with pyproject.toml [project] dependencies.
+#
+# Only REQUIRED deps are listed here. Optional deps are NOT installed
+# and must stay lazily imported behind a guard — the code already does
+# this, and tests/test_declared_deps.py enforces it:
+#   - cairosvg   (SVG -> PNG in android_apk_bundle; try/except, falls
+#                 back to saving the SVG and rendering procedurally)
+#   - diffusers + torch (local Diffusers backend; find_spec-checked in
+#                 image_forge._backend_available, imported only inside
+#                 local_image_backend.generate_via_diffusers)
+numpy==1.26.4
+Pillow==10.2.0

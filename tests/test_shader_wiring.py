@@ -45,7 +45,7 @@ class TestShaderWiring(unittest.TestCase):
         self.assertIn("base.a", text)
         # The old line is quoted in a comment explaining the fix; check
         # the code lines only.
-        code = "\n".join(l for l in text.splitlines() if not l.strip().startswith("//"))
+        code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("//"))
         self.assertNotIn("COLOR = vec4(tint_color.rgb, vig)", code)
 
     def test_gate_catches_orphan_and_unset_noise(self):
