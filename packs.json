@@ -1,0 +1,98 @@
+{
+  "catalog_version": 1,
+  "packs": [
+    {
+      "name": "tacplanshooter",
+      "version": "1.0.0",
+      "path": "tacplanshooter",
+      "description": "Original TacPlanShooter pack: penthouse tilesets, sprites, shaders, materials, UI and packed audio cues for the TacPlanShooter tactical planner (Godot 4.0+, gl_compatibility).",
+      "files": 87,
+      "bytes": 821591,
+      "sha256": "47dd7016bf4ef39a38ddbebf82581d1f246d382eef2b4b4242b24132a5f3dcd6",
+      "provenance": "ORIGINAL_PROCEDURAL (generated art) + packed audio; per-file inventory in manifest.json (71 assets).",
+      "provenance_ref": "manifest.json, PROVENANCE.md",
+      "regenerate": [
+        "python3 tools/bootstrap_vault.py",
+        "python3 tools/pack_audio_assets.py --cue-sheet audio/cue_sheet.json"
+      ],
+      "regenerate_notes": "bootstrap_vault.py redraws the tilesets and rewrites manifest.json; the audio packer packs the cues in audio/cue_sheet.json."
+    },
+    {
+      "name": "tacplanshooter_hd",
+      "version": "1.0.0",
+      "path": "tacplanshooter_hd",
+      "description": "TacPlanShooter HD 2.5D pack: CanvasTexture / TileSet / SpriteFrames resources, 8-direction unit atlases, screens and shaders.",
+      "files": 77,
+      "bytes": 33191764,
+      "sha256": "3038b312e46915e9fda19f440f6e54cdd84749957e888ad3ac6ec4ea5321039e",
+      "provenance": "Pre-existing sheet art + generated .tres resources; per-pack manifests in manifest_25d_hd.json and units_8dir_manifest.json.",
+      "provenance_ref": "PROVENANCE.md (HD 2.5D packs), manifest_25d_hd.json",
+      "regenerate": [
+        "python3 tools/pack_hd_25d_resources.py"
+      ],
+      "regenerate_notes": "Reproduces the .tres resources byte-identically from the sheet PNGs; the sheets themselves are pre-existing art and are NOT regenerated."
+    },
+    {
+      "name": "sovereign_nodes_hd",
+      "version": "1.0.0",
+      "path": "sovereign_nodes_hd",
+      "description": "Sovereign Nodes HD 2.5D pack: CanvasTexture / TileSet / SpriteFrames resources, boss sheets (Grand Censor), app icons, screens and shaders.",
+      "files": 73,
+      "bytes": 24655436,
+      "sha256": "2250fcb28e596689b0d8e5ff2b43d01ba31b3288f22d51fa2e16f574010ca385",
+      "provenance": "Pre-existing sheet art + generated .tres resources; per-pack manifest in manifest_sovereign_nodes_hd.json and hd_expansion_manifest.json.",
+      "provenance_ref": "PROVENANCE.md (HD 2.5D packs), manifest_sovereign_nodes_hd.json",
+      "regenerate": [
+        "python3 tools/pack_hd_25d_resources.py"
+      ],
+      "regenerate_notes": "Reproduces the .tres resources byte-identically from the sheet PNGs; the sheets themselves are pre-existing art and are NOT regenerated. The Grand Censor boss has a ROSTER entry but no raw file \u2014 its sheets are hand-authored art."
+    },
+    {
+      "name": "pathfinder_god_hd",
+      "version": "1.0.0",
+      "path": "pathfinder_god_hd",
+      "description": "Pathfinder God HD pack: sliced token sheets and HUD/UI components for the Pathfinder God tabletop hub.",
+      "files": 21,
+      "bytes": 3820745,
+      "sha256": "e05f1e4df05a390d3fac09e53850f2b5eb45ebdf1db00396df8638361a54a541",
+      "provenance": "Sliced from raw art in pathfinder_god_hd/raw/ (tokens_raw.jpg, hud_ui_raw.jpg); per-pack manifest in pack_manifest.json.",
+      "provenance_ref": "pack_manifest.json, PROVENANCE.md",
+      "regenerate": [
+        "python3 tools/pack_pathfinder_god_pack.py"
+      ],
+      "regenerate_notes": "Needs pathfinder_god_hd/raw/tokens_raw.jpg and hud_ui_raw.jpg. KNOWN DRIFT: re-running regenerates PNGs whose pixels differ from the committed sheets (packed with a different pipeline version) \u2014 do not re-run to 'fix' the pack."
+    },
+    {
+      "name": "themes",
+      "version": "1.0.0",
+      "path": "themes",
+      "description": "Five theme atlases (tactical_compound, industrial_warehouse, moonbase_lab, bank_vault, ancestral_crypt): floor, wall and props atlases + normal maps, with a theme registry for Godot.",
+      "files": 60,
+      "bytes": 64114,
+      "sha256": "ee68e0465446398d44a099e47577cbdc12ee338ef214f92393a614028aca9bd5",
+      "provenance": "Mixed per file: floor atlases CC0_CURATED (sparklinlabs/superpowers-asset-packs, seloc0des/godot-dungeon-starter); wall/props atlases ORIGINAL_PROCEDURAL. Per-file record in each theme's theme_meta.json and ASSET_MANIFEST.json.",
+      "provenance_ref": "PROVENANCE.md, THIRD_PARTY_LICENSES.md, ASSET_MANIFEST.json",
+      "regenerate": [
+        "python3 tools/pack_cc0_themes.py",
+        "python3 tools/build_theme_packs.py"
+      ],
+      "regenerate_notes": "pack_cc0_themes.py packs the CC0 floor atlases (normal strength 2.0); build_theme_packs.py generates the procedural walls/props (normal strength 1.6)."
+    },
+    {
+      "name": "vendor",
+      "version": "1.0.0",
+      "path": "vendor",
+      "description": "Vendored third-party packs: CC0 top-down art (superpowers asset packs, 0x72 DungeonTileset II), tactical fonts, and CC0 PBR materials (Poly Haven, ambientCG). 60% of the tree by file count.",
+      "files": 564,
+      "bytes": 88175733,
+      "sha256": "1c742c44fb2bc6d3ea71c4617a6d314506249dd59a09871f5cc7968b65a12f93",
+      "provenance": "CC0 1.0 throughout (verified vendor packs); PBR per-material record in vendor/pbr_manifest.json; pack licenses in THIRD_PARTY_LICENSES.md.",
+      "provenance_ref": "THIRD_PARTY_LICENSES.md, vendor/pbr_manifest.json, ASSET_MANIFEST.json",
+      "regenerate": [
+        "python3 tools/sync_cc0_pbr_api.py",
+        "python3 tools/sync_external_vault.py"
+      ],
+      "regenerate_notes": "Re-downloads from the upstream sources (network): ambientCG / Poly Haven for PBR, the upstream CC0 packs for the top-down art. Only re-sync from the verified sources listed in THIRD_PARTY_LICENSES.md."
+    }
+  ]
+}
