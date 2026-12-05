@@ -67,7 +67,10 @@ version or raw export. The `.tres` writers are deterministic and
 byte-identical; the PNGs are not re-emitted by this PR. Re-running
 `tools/bootstrap_vault.py` also regenerates SFX WAVs differing by at most
 1 LSB per sample: the shared writer rounds to nearest, where the old
-bootstrap writer truncated.
+bootstrap writer truncated. That re-run happened on 5 Dec 2026: the
+CI workflow regenerated the eight SFX WAVs (commit 46fb6f6, swept
+into main by the P43 squash 172ee53) and `packs.json` was updated to
+the new tacplanshooter digest in the follow-up fix.
 
 Pathfinder HUD naming: the 27 Nov 2026 refresh renamed the HUD pieces to
 `eldritch_hud_piece_XX.png` (matching `pack_manifest.json` and the showcase)

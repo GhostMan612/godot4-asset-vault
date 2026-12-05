@@ -8,7 +8,7 @@
       "description": "Original TacPlanShooter pack: penthouse tilesets, sprites, shaders, materials, UI and packed audio cues for the TacPlanShooter tactical planner (Godot 4.0+, gl_compatibility).",
       "files": 87,
       "bytes": 821591,
-      "sha256": "47dd7016bf4ef39a38ddbebf82581d1f246d382eef2b4b4242b24132a5f3dcd6",
+      "sha256": "389a52b07aa6b9ad82b2e8e712ca2c807af7cb49aba460e668b7e38eadc556b2",
       "provenance": "ORIGINAL_PROCEDURAL (generated art) + packed audio; per-file inventory in manifest.json (71 assets).",
       "provenance_ref": "manifest.json, PROVENANCE.md",
       "regenerate": [
