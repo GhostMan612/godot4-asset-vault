@@ -50,8 +50,14 @@ CHROMA_PIXELS = [[0, 0, 0, 0], [0, 0, 0, 0], [10, 200, 30, 255], [0, 0, 0, 0], [
 THEME_NORMAL_PIXELS = [[100, 76, 255, 255], [72, 76, 255, 255], [70, 76, 255, 255], [70, 78, 255, 255], [72, 76, 255, 255], [100, 76, 255, 255], [100, 24, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [70, 26, 255, 255], [70, 26, 255, 255], [100, 24, 255, 255], [100, 26, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [70, 26, 255, 255], [98, 26, 255, 255], [98, 26, 255, 255], [70, 26, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [100, 26, 255, 255], [100, 24, 255, 255], [70, 26, 255, 255], [70, 26, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [100, 24, 255, 255], [100, 76, 255, 255], [72, 76, 255, 255], [70, 78, 255, 255], [70, 76, 255, 255], [72, 76, 255, 255], [100, 76, 255, 255]]
 SOBEL_DEFECT_PNG = ['ffe809a122dc2816', '564154db8a15e81f']
 SOBEL_8DIR_PNG = ['b211c2a58f5cf66e', 'bb464d9d1a4636cb']
-WAV_RAW_SHA = '0146e7241004f01c'
-WAV_LUFS_SHA = '69510b4615bdd9ff'
+WAV_RAW_SHA = 'fa88155ffe12b227'
+WAV_LUFS_SHA = 'ae62684a7a407725'
+# T1 (Dec 2026): the WAV goldens above are the SEEDED-TPDF-dithered
+# outputs. The pre-dither goldens were raw 0146e7241004f01c / lufs
+# 69510b4615bdd9ff; dither changes every 16-bit frame by design, so
+# the goldens were regenerated deliberately (same fixture, same
+# writer) — not silently broken. Determinism still holds: identical
+# input still yields identical bytes (see tests/test_wav_dither.py).
 BOOTSTRAP_TRES = '[gd_resource type="SpriteFrames" load_steps=5 format=3]\n\n[ext_resource type="Texture2D" path="res://tacplanshooter/sprites/test_sheet.png" id="1_sheet"]\n\n[sub_resource type="AtlasTexture" id="AtlasTexture_0_0"]\natlas = ExtResource("1_sheet")\nregion = Rect2(0, 0, 64, 64)\n\n[sub_resource type="AtlasTexture" id="AtlasTexture_1_0"]\natlas = ExtResource("1_sheet")\nregion = Rect2(64, 0, 64, 64)\n\n[sub_resource type="AtlasTexture" id="AtlasTexture_2_0"]\natlas = ExtResource("1_sheet")\nregion = Rect2(128, 0, 64, 64)\n\n[resource]\nanimations = [{\n"frames": [{\n"duration": 1.0,\n"texture": SubResource("AtlasTexture_0_0")\n}, {\n"duration": 1.0,\n"texture": SubResource("AtlasTexture_1_0")\n}],\n"loop": true,\n"name": &"idle",\n"speed": 6.0\n}, {\n"frames": [{\n"duration": 1.0,\n"texture": SubResource("AtlasTexture_2_0")\n}],\n"loop": false,\n"name": &"aim",\n"speed": 6.0\n}]\n'
 DEFECT_TRES_SHA = '076b4924181b2e6ef3a85a56e44db97cfdf51fa840907073deb22a607a802ddc'
 
@@ -216,7 +222,12 @@ class TestWriteWavMono(unittest.TestCase):
                 self.assertEqual(wf.getnchannels(), 1)
                 frames = wf.readframes(3)
             import struct
-            self.assertEqual(list(struct.unpack("<3h", frames)), [3277, -6553, 9830])
+            # T1: seeded TPDF dither moves each sample by at most 1 LSB
+            # from its undithered value, so exact equality no longer
+            # holds — assert within 1 LSB instead.
+            got = list(struct.unpack("<3h", frames))
+            for value, want in zip(got, [3277, -6553, 9830]):
+                self.assertLessEqual(abs(value - want), 1)
 
     def test_stereo_raw_passthrough_lufs_rejects_stereo(self):
         stereo = np.zeros((4, 2), dtype=np.float64)

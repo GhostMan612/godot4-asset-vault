@@ -32,9 +32,9 @@ top level: the module itself is stdlib-only, so a stdlib+Pillow
 consumer such as ``tools/bootstrap_vault.py`` — run by CI with only
 Pillow installed — can import it. ``write_wav_mono`` additionally
 falls back to a pure-Python raw path when NumPy is absent; the
-fallback is byte-identical to the NumPy path (same clip, same
-round-half-to-even, same little-endian int16) and is covered by a
-test that compares the two on random data.
+fallback is byte-identical to the NumPy path (same clip, same seeded
+TPDF dither, same little-endian int16) and is covered by a test that
+compares the two on random data.
 """
 
 from __future__ import annotations
@@ -279,17 +279,102 @@ def linear_to_db(value: float) -> float:
 
 
 # ---------------------------------------------------------------------------
+# TPDF dither (T1)
+# ---------------------------------------------------------------------------
+# Pack 7 §7.3 prescribes TPDF dither when quantizing to 16-bit WAV.
+# The noise must be deterministic (the forge promises identical bytes
+# for identical inputs) and identical between the NumPy path and the
+# pure-Python fallback, so both generators are the same function: the
+# splitmix64 finalizer applied to (seed + index). The NumPy form uses
+# uint64 arithmetic — which wraps mod 2**64, exactly like the masked
+# pure-Python form — and the uint64->float64 conversion is correctly
+# rounded in both, so the two streams agree bit-for-bit. Two
+# consecutive outputs per sample (``2i``, ``2i+1``) give the two
+# independent uniforms whose sum minus 1 is triangular on (-1, 1)
+# with variance 1/6 LSB**2.
+
+_TPDF_SEED = 0x243F6A8885A308D3  # fixed; identical input -> identical bytes
+_TPDF_GAMMA = 0x9E3779B97F4A7C15
+_TPDF_MIX1 = 0xBF58476D1CE4E5B9
+_TPDF_MIX2 = 0x94D049BB133111EB
+_MASK64 = (1 << 64) - 1
+_INV_2_64 = 1.0 / 18446744073709551616.0  # 2**-64, exact
+_TPDF_CHUNK = 1 << 20  # bound transient uint64 temporaries on long files
+
+
+def _splitmix64(x: int) -> int:
+    """Splitmix64 finalizer (pure Python, masked to 64 bits)."""
+    x = (x + _TPDF_GAMMA) & _MASK64
+    x = ((x ^ (x >> 30)) * _TPDF_MIX1) & _MASK64
+    x = ((x ^ (x >> 27)) * _TPDF_MIX2) & _MASK64
+    return (x ^ (x >> 31)) & _MASK64
+
+
+def _tpdf_noise(n: int, start: int = 0) -> list[float]:
+    """TPDF dither noise in LSB units, deterministic per sample index.
+
+    ``u1 = mix(seed + 2*(start+i))``, ``u2 = mix(seed + 2*(start+i) + 1)``;
+    the returned value is ``u1 + u2 - 1``. Identical values to
+    :func:`_tpdf_noise_np`.
+    """
+    out = []
+    for i in range(n):
+        base = (_TPDF_SEED + 2 * (start + i)) & _MASK64
+        u1 = _splitmix64(base) * _INV_2_64
+        u2 = _splitmix64((base + 1) & _MASK64) * _INV_2_64
+        out.append(u1 + u2 - 1.0)
+    return out
+
+
+def _tpdf_noise_np(n: int, start: int = 0):
+    """NumPy form of :func:`_tpdf_noise` — same values, vectorized."""
+    import numpy as np
+
+    idx = np.arange(2 * n, dtype=np.uint64)
+    x = np.uint64(_TPDF_SEED) + np.uint64(2 * start) + idx
+    x = x + np.uint64(_TPDF_GAMMA)
+    x = (x ^ (x >> np.uint64(30))) * np.uint64(_TPDF_MIX1)
+    x = (x ^ (x >> np.uint64(27))) * np.uint64(_TPDF_MIX2)
+    x = x ^ (x >> np.uint64(31))
+    u = x.astype(np.float64) * _INV_2_64
+    return u[0::2] + u[1::2] - 1.0
+
+
+def _quantize_16bit_np(values):
+    """Dithered 16-bit quantization of float samples in [-1, 1] (T1).
+
+    ``values`` may be any shape; the noise stream is indexed over the
+    flattened (C-order) samples, so a stereo source is dithered per
+    interleaved sample. Returns a little-endian int16 array of the
+    same shape. Chunked so long files do not hold several ``2*n``
+    uint64 temporaries at once.
+    """
+    import numpy as np
+
+    arr = np.asarray(values, dtype=np.float64)
+    flat = np.clip(arr, -1.0, 1.0).reshape(-1) * 32767.0
+    out = np.empty(flat.shape, dtype="<i2")
+    for lo in range(0, flat.size, _TPDF_CHUNK):
+        hi = min(lo + _TPDF_CHUNK, flat.size)
+        noise = _tpdf_noise_np(hi - lo, start=lo)
+        q = np.floor(flat[lo:hi] + noise + 0.5)
+        out[lo:hi] = np.clip(q, -32768, 32767).astype("<i2")
+    return out.reshape(arr.shape)
+
+
+# ---------------------------------------------------------------------------
 # WAV writing (mono)
 # ---------------------------------------------------------------------------
 
 def _wav_frames_pure_python(samples) -> tuple[bytes, int]:
     """Raw 16-bit PCM frames without NumPy (stdlib-only fallback).
 
-    Byte-identical to the NumPy path: clip to [-1, 1], round-half-to-even
-    (Python's ``round`` and ``np.rint`` agree), little-endian int16.
-    Accepts a flat sequence (mono) or a sequence of per-frame channel
-    tuples (interleaved). Only used when NumPy is absent — e.g. the
-    bootstrap CI job, which installs Pillow but not NumPy.
+    Byte-identical to the NumPy path: clip to [-1, 1], add the same
+    seeded TPDF dither (T1), quantize with floor(v + 0.5),
+    little-endian int16. Accepts a flat sequence (mono) or a sequence
+    of per-frame channel tuples (interleaved). Only used when NumPy
+    is absent — e.g. the bootstrap CI job, which installs Pillow but
+    not NumPy.
     """
     if samples and isinstance(samples[0], (list, tuple)):
         channels = len(samples[0])
@@ -297,10 +382,13 @@ def _wav_frames_pure_python(samples) -> tuple[bytes, int]:
     else:
         channels = 1
         flat = list(samples)
+    noise = _tpdf_noise(len(flat))
     frames = bytearray()
-    for v in flat:
+    for i, v in enumerate(flat):
         clamped = max(-1.0, min(1.0, float(v)))
-        frames.extend(struct.pack("<h", round(clamped * 32767.0)))
+        q = math.floor(clamped * 32767.0 + noise[i] + 0.5)
+        q = max(-32768, min(32767, q))
+        frames.extend(struct.pack("<h", q))
     return bytes(frames), channels
 
 
@@ -313,15 +401,20 @@ def write_wav_mono(
     """Write 16-bit PCM WAV (mono-first).
 
     With ``target_lufs=None`` the samples are clipped to [-1, 1] and
-    rounded (the old ``pack_audio_assets``/``audio_studio_tools``
-    behaviour); channel count is preserved, so a stereo source stays
-    stereo (``master_audio`` passes sources through unchanged). With
-    a target, the samples are first normalized to it with the shared
-    BS.1770 normalizer (the old ``android_apk_bundle.write_wav_mono``
-    behaviour, peak under -1 dBFS) — the LUFS path is mono-only and
-    rejects other shapes. ``samples`` may be a list or a NumPy array.
+    quantized with seeded TPDF dither (T1; the old
+    ``pack_audio_assets``/``audio_studio_tools`` behaviour was
+    undithered rounding); channel count is preserved, so a stereo
+    source stays stereo (``master_audio`` passes sources through
+    unchanged). With a target, the samples are first normalized to
+    it with the shared BS.1770 normalizer (the old
+    ``android_apk_bundle.write_wav_mono`` behaviour, peak under
+    -1 dBFS) — the LUFS path is mono-only and rejects other shapes.
+    The LUFS path previously truncated toward zero; it now dithers
+    like the raw path. ``samples`` may be a list or a NumPy array.
     The raw path uses NumPy when available and the pure-Python
     fallback above when it is not; the bytes are identical either way.
+    The dither is seeded (fixed seed per call), so identical inputs
+    still produce identical bytes.
 
     R20: the write is atomic — frames go to ``<stem>.tmp<suffix>`` in
     the same directory and are moved into place with ``os.replace``
@@ -337,14 +430,14 @@ def write_wav_mono(
         if arr.ndim != 1:
             raise ValueError(f"LUFS normalization is mono-only; got shape {arr.shape}")
         mastered = apply_k_weighted_lufs_norm(arr, sample_rate, target_lufs=target_lufs)
-        frames = (mastered * 32767.0).astype(np.int16).tobytes()
+        frames = _quantize_16bit_np(mastered).tobytes()
         channels = 1
     else:
         try:
             import numpy as np
 
             arr = np.asarray(samples, dtype=np.float64)
-            pcm = np.rint(np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2")
+            pcm = _quantize_16bit_np(arr)
             channels = 1 if pcm.ndim == 1 else pcm.shape[1]
             frames = pcm.tobytes()
         except ImportError:
