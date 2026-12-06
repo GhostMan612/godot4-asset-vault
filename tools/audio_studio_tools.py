@@ -726,6 +726,11 @@ def forge_full_package_tool(arguments: dict) -> dict:
         backend=str(arguments.get("backend", "auto")),
         seed=arguments.get("seed"),
         include_play_store=bool(arguments.get("include_play_store", True)),
+        # R24: default response is a summary (<16 KB); opt in to restore
+        # the artifact array, paginated (<=50 rows/page, total_matches +
+        # next_offset cursor) via artifact_offset.
+        include_artifacts=bool(arguments.get("include_artifacts", False)),
+        artifact_offset=int(arguments.get("artifact_offset", 0) or 0),
         cfg=_forge_cfg(),
     )
 
@@ -1000,6 +1005,24 @@ TOOLS: dict[str, dict] = {
                 "backend": {"type": "string", "enum": ["auto", "comfyui", "api", "diffusers", "procedural"]},
                 "seed": {"type": "integer"},
                 "include_play_store": {"type": "boolean"},
+                "include_artifacts": {
+                    "type": "boolean",
+                    "description": (
+                        "Opt in to the full artifact array. Default false: the response is a "
+                        "summary (counts, zip_path, zip_sha256, output_dir, manifest_path) under "
+                        "16 KB and the full manifest stays on disk at forge_manifest.json. "
+                        "When true, artifacts returns at most 50 rows per page with "
+                        "total_matches and a next_offset cursor; use artifact_offset to page."
+                    ),
+                },
+                "artifact_offset": {
+                    "type": "integer",
+                    "description": (
+                        "Cursor offset into the artifact array when include_artifacts is true "
+                        "(default 0). The response carries next_offset for the following page, "
+                        "or null when the page is the last."
+                    ),
+                },
             },
         },
         "handler": forge_full_package_tool,
