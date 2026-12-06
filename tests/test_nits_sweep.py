@@ -326,6 +326,55 @@ class TestStdioLineCapNit(unittest.TestCase):
         self.assertEqual(responses[1]["id"], 7)
         self.assertIn("result", responses[1])
 
+    def test_non_object_lines_get_invalid_request_and_server_continues(self):
+        # R3 (M1): the repro lines that used to kill the server —
+        # a JSON array, string, and number — are answered -32600 and
+        # the following ping is still answered.
+        server = _load_server()
+        lines = "[]\n\"x\"\n42\n" + json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}) + "\n"
+        in_stream = io.StringIO(lines)
+        out_stream = io.StringIO()
+        server._serve_stdio(in_stream, out_stream)
+        responses = [json.loads(line) for line in out_stream.getvalue().splitlines()]
+        self.assertEqual(len(responses), 4)
+        for response in responses[:3]:
+            self.assertEqual(response["error"]["code"], -32600)
+            self.assertIsNone(response["id"])
+        self.assertEqual(responses[3]["id"], 9)
+        self.assertIn("result", responses[3])
+
+    def test_truthy_non_dict_params_get_invalid_request(self):
+        # R3 (M1): params:[1] used to crash on params.get("name").
+        server = _load_server()
+        bad = json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": [1]}) + "\n"
+        good = json.dumps({"jsonrpc": "2.0", "id": 12, "method": "ping"}) + "\n"
+        in_stream = io.StringIO(bad + good)
+        out_stream = io.StringIO()
+        server._serve_stdio(in_stream, out_stream)
+        responses = [json.loads(line) for line in out_stream.getvalue().splitlines()]
+        self.assertEqual(len(responses), 2)
+        self.assertEqual(responses[0]["error"]["code"], -32600)
+        self.assertEqual(responses[0]["id"], 11)
+        self.assertEqual(responses[1]["id"], 12)
+        self.assertIn("result", responses[1])
+
+    def test_id_less_method_call_is_notification_then_ping_answered(self):
+        # R3 (m6): a method call without "id" is a notification —
+        # no reply at all, not even with id: null — and the server
+        # keeps serving the next request.
+        server = _load_server()
+        lines = (
+            json.dumps({"jsonrpc": "2.0", "method": "tools/list"}) + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 13, "method": "ping"}) + "\n"
+        )
+        in_stream = io.StringIO(lines)
+        out_stream = io.StringIO()
+        server._serve_stdio(in_stream, out_stream)
+        responses = [json.loads(line) for line in out_stream.getvalue().splitlines()]
+        self.assertEqual(len(responses), 1)
+        self.assertEqual(responses[0]["id"], 13)
+        self.assertIn("result", responses[0])
+
     def test_http_body_over_1mib_is_413(self):
         # m22: the MCP HTTP handler caps bodies at 1 MiB like the REST API.
         server = _load_server()
