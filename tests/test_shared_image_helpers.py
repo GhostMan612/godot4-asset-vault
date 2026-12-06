@@ -18,6 +18,7 @@ import unittest
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -246,6 +247,59 @@ class TestWriteWavMono(unittest.TestCase):
             self.assertEqual(channels, 2 if samples is stereo else 1)
             # Compare just the frame payload (skip the 44-byte WAV header).
             self.assertEqual(np_frames[44:], frames)
+
+    def test_failed_write_leaves_no_partial_file_and_keeps_previous(self):
+        # R20: a kill mid-write must leave no partial file at the
+        # target path, and a previous file there stays byte-identical.
+        sine, sr = self._sine()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "keep.wav"
+            write_wav_mono(out, sine, sr)
+            before = out.read_bytes()
+            tmp_path = out.with_suffix(".tmp" + out.suffix)
+            real_open = wave.open
+
+            def _flaky_open(path, mode):
+                wf = real_open(path, mode)
+                if str(path) == str(tmp_path):
+                    # Simulate a kill mid-write: a partial file is on
+                    # disk, then the write dies.
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(44100)
+                    wf.writeframes(b"\x00\x00" * 10)
+                    wf.close()
+                    raise RuntimeError("simulated kill mid-write")
+                return wf
+
+            with mock.patch.object(iu.wave, "open", side_effect=_flaky_open):
+                with self.assertRaises(RuntimeError):
+                    write_wav_mono(out, sine, sr)
+            self.assertEqual(out.read_bytes(), before)
+            self.assertFalse(tmp_path.exists())
+
+    def test_failed_write_creates_no_target_file(self):
+        # R20: with no previous file, a failed write leaves nothing
+        # at the target path and no temp file behind.
+        sine, sr = self._sine()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "new.wav"
+            tmp_path = out.with_suffix(".tmp" + out.suffix)
+            with mock.patch.object(
+                iu.wave, "open", side_effect=RuntimeError("simulated kill")
+            ):
+                with self.assertRaises(RuntimeError):
+                    write_wav_mono(out, sine, sr)
+            self.assertFalse(out.exists())
+            self.assertFalse(tmp_path.exists())
+
+    def test_successful_write_leaves_no_temp_file(self):
+        sine, sr = self._sine()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "ok.wav"
+            write_wav_mono(out, sine, sr)
+            self.assertTrue(out.exists())
+            self.assertFalse(out.with_suffix(".tmp" + out.suffix).exists())
 
     def test_module_imports_and_writes_without_numpy_or_pillow(self):
         # The bootstrap CI job installs Pillow but not NumPy; the

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
 import urllib.request
@@ -276,6 +277,12 @@ def write_wav_mono(
     rejects other shapes. ``samples`` may be a list or a NumPy array.
     The raw path uses NumPy when available and the pure-Python
     fallback above when it is not; the bytes are identical either way.
+
+    R20: the write is atomic — frames go to ``<stem>.tmp<suffix>`` in
+    the same directory and are moved into place with ``os.replace``
+    only after the WAV is fully written, so a kill/timeout mid-write
+    leaves no partial file at the target path and a previous file at
+    that path stays intact. A failed write unlinks the temp file.
     """
     if target_lufs is not None:
         import numpy as np
@@ -300,12 +307,23 @@ def write_wav_mono(
             # Pillow but not NumPy): same bytes, pure Python.
             frames, channels = _wav_frames_pure_python(samples)
     path = Path(path)
+    tmp_path = path.with_suffix(".tmp" + path.suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(frames)
+    try:
+        with wave.open(str(tmp_path), "wb") as wf:
+            wf.setnchannels(channels)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(frames)
+        os.replace(tmp_path, path)
+    except BaseException:
+        # Best-effort temp cleanup; the target path is never touched
+        # on failure, so a previous file there stays intact.
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------
