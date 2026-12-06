@@ -31,6 +31,21 @@ with open(log, "a", encoding="utf-8") as fh:
 
 MALICIOUS_TEXT = 'hello"; rm -rf /; echo pwned $(touch /tmp/p12_tts_pwned) `id`'
 
+FAKE_TTS_WRITER = '''\
+import sys
+out = sys.argv[sys.argv.index("--out") + 1]
+with open(out, "wb") as fh:
+    fh.write(b"FAKE-WAV-BYTES")
+'''
+
+FAKE_TTS_PARTIAL = '''\
+import sys
+out = sys.argv[sys.argv.index("--out") + 1]
+with open(out, "wb") as fh:
+    fh.write(b"PARTIAL")
+sys.exit(3)
+'''
+
 
 class TtsTestCase(unittest.TestCase):
     def setUp(self):
@@ -103,6 +118,62 @@ class TtsTestCase(unittest.TestCase):
                 {"text": "hello", "out_path": "out/tts.wav"}
             )
         self.assertEqual(result["status"], "error")
+
+    def test_successful_backend_renames_temp_into_place(self):
+        # R20: the backend is handed the temp path; only on exit 0 is
+        # it renamed to the target, with no temp file left behind.
+        writer = self.tmp / "fake_writer.py"
+        writer.write_text(FAKE_TTS_WRITER, encoding="utf-8")
+        template = f"{sys.executable} {writer} --out {{out}}"
+        with mock.patch.dict(os.environ, {"TTS_COMMAND": template}):
+            result = audio_studio_tools.tts_synthesize(
+                {"text": "hello", "out_path": "out/tts.wav"}
+            )
+        self.assertEqual(result["status"], "ok")
+        target = self.tmp / "out" / "tts.wav"
+        self.assertEqual(target.read_bytes(), b"FAKE-WAV-BYTES")
+        self.assertFalse((self.tmp / "out" / "tts.tmp.wav").exists())
+
+    def test_timeout_leaves_no_partial_wav_and_keeps_previous(self):
+        # R20: a timeout mid-write leaves no partial WAV at the target
+        # path and a previous file there stays byte-identical.
+        import subprocess
+
+        target = self.tmp / "out" / "tts.wav"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"PREVIOUS")
+        tmp_path = self.tmp / "out" / "tts.tmp.wav"
+
+        def _timed_out(*args, **kwargs):
+            # Simulate a kill mid-write: the backend left a partial
+            # temp file behind, then the call timed out.
+            tmp_path.write_bytes(b"PARTIAL")
+            raise subprocess.TimeoutExpired(cmd=args[0], timeout=120)
+
+        template = f"{sys.executable} -c \"import sys; sys.exit(0)\""
+        with mock.patch.dict(os.environ, {"TTS_COMMAND": template}), mock.patch.object(
+            audio_studio_tools.subprocess, "run", side_effect=_timed_out
+        ):
+            result = audio_studio_tools.tts_synthesize(
+                {"text": "hello", "out_path": "out/tts.wav"}
+            )
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(target.read_bytes(), b"PREVIOUS")
+        self.assertFalse(tmp_path.exists())
+
+    def test_failing_backend_leaves_no_partial_wav(self):
+        # R20: a backend that writes a partial file then exits
+        # non-zero leaves nothing at the target path and no temp.
+        partial = self.tmp / "fake_partial.py"
+        partial.write_text(FAKE_TTS_PARTIAL, encoding="utf-8")
+        template = f"{sys.executable} {partial} --out {{out}}"
+        with mock.patch.dict(os.environ, {"TTS_COMMAND": template}):
+            result = audio_studio_tools.tts_synthesize(
+                {"text": "hello", "out_path": "out/tts.wav"}
+            )
+        self.assertEqual(result["status"], "error")
+        self.assertFalse((self.tmp / "out" / "tts.wav").exists())
+        self.assertFalse((self.tmp / "out" / "tts.tmp.wav").exists())
 
 
 if __name__ == "__main__":

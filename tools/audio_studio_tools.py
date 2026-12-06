@@ -91,6 +91,14 @@ def _display_path(path: Path) -> str:
         return str(path)
 
 
+def _unlink_quietly(path: Path) -> None:
+    """Best-effort temp-file cleanup; never masks the real outcome."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _sanitize_cues(raw_cues: object, source_dir: Path) -> tuple[list[dict], list[dict]]:
     """Sanitize LLM-proposed cues against the WAVs actually on disk.
 
@@ -430,10 +438,17 @@ def tts_synthesize(arguments: dict) -> dict:
         argv_template = shlex.split(command_template)
     except ValueError as exc:
         return {"status": "error", "stderr": f"invalid TTS_COMMAND: {exc}"[:500]}
+    # R20: piper writes to a temp path in the same directory and the
+    # file is renamed into place only on exit 0, so a timeout, a
+    # non-zero exit, or a kill mid-write leaves no partial WAV at the
+    # target path and a previous file there stays intact. A backend
+    # that exits 0 without writing a file keeps the old behaviour
+    # (status "ok", no file created) — the rename is simply a no-op.
+    tmp_path = out_path.with_suffix(".tmp" + out_path.suffix)
     text_in_argv = "{text}" in command_template
     argv = [
         token.replace("{voice}", voice)
-        .replace("{out}", str(out_path))
+        .replace("{out}", str(tmp_path))
         .replace("{text}", text)
         for token in argv_template
     ]
@@ -452,11 +467,16 @@ def tts_synthesize(arguments: dict) -> dict:
                 argv, capture_output=True, text=True, timeout=120, input=text
             )
     except subprocess.TimeoutExpired:
+        _unlink_quietly(tmp_path)
         return {"status": "error", "stderr": "TTS command timed out after 120s"}
     except OSError as exc:
+        _unlink_quietly(tmp_path)
         return {"status": "error", "stderr": f"failed to run TTS command: {exc}"[:500]}
     if result.returncode != 0:
+        _unlink_quietly(tmp_path)
         return {"status": "error", "stderr": result.stderr[-500:]}
+    if tmp_path.exists():
+        os.replace(tmp_path, out_path)
     return {"status": "ok", "out_path": _display_path(out_path)}
 
 
