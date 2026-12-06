@@ -145,6 +145,40 @@ class RestAuthTests(unittest.TestCase):
         )
         self.assertEqual(code, 401)
 
+    def test_constant_time_compare_wrong_key_401_right_key_200(self):
+        """R4: _require_auth compares via hmac.compare_digest; a wrong
+        key (including one sharing a long prefix with the real key, the
+        timing-attack case a naive == leaks) -> 401, the right key
+        -> 200, over both the header and Bearer shapes."""
+        with mock.patch.object(
+            vault_rest_api.hmac,
+            "compare_digest",
+            wraps=vault_rest_api.hmac.compare_digest,
+        ) as spy:
+            code, _ = self._get(
+                "/api/v1/forge/status",
+                {"X-Vault-API-Key": "test-key-124"},
+            )
+            self.assertEqual(code, 401)
+            code, _ = self._get(
+                "/api/v1/forge/status",
+                {"Authorization": "Bearer test-key-124"},
+            )
+            self.assertEqual(code, 401)
+            self.assertTrue(spy.called)
+            code, payload = self._get(
+                "/api/v1/forge/status",
+                {"X-Vault-API-Key": "test-key-123"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["status"], "ok")
+            code, payload = self._get(
+                "/api/v1/forge/status",
+                {"Authorization": "Bearer test-key-123"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["status"], "ok")
+
     def test_health_stays_open(self):
         code, payload = self._get("/health")
         self.assertEqual(code, 200)

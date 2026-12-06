@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -67,7 +68,11 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         auth = (self.headers.get("Authorization") or "").strip()
         if auth.lower().startswith("bearer "):
             auth = auth[7:].strip()
-        if header == self.api_key or auth == self.api_key:
+        if hmac.compare_digest(
+            header.encode("utf-8"), self.api_key.encode("utf-8")
+        ) or hmac.compare_digest(
+            auth.encode("utf-8"), self.api_key.encode("utf-8")
+        ):
             return True
         self._send_json(401, {"status": "error", "error": "unauthorized"})
         return False
