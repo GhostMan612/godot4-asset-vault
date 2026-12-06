@@ -148,8 +148,15 @@ audio/                     # sfx/, bgm/, pack_manifest.json
 android/                   # Play Store listing-assets ZIP (not submittable — no AAB/signing)
 ```
 
-Pass `output_root` to redirect to an absolute staging directory if you want the
-artifacts copied elsewhere; relative paths are resolved inside the vault.
+Pass `output_root` to choose where the artifacts land, but it must stay
+under the vault root: relative paths are resolved inside the vault, an
+absolute path is honoured only when it already lives under the vault root,
+and anything else — an absolute path outside the vault, a `..` escape, or
+a symlink pointing outside it — raises `ValueError` (`resolve_output` in
+`studio_service/image_forge.py` → `sandboxed_output` / `sandboxed_path`
+in `studio_service/path_sandbox.py`). Omit it (or pass an empty value) for
+the default `generated_bundles/<pack>/`. There is no way to stage artifacts
+outside the vault via `output_root`.
 
 ## 4. Image backend chain
 
