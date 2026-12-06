@@ -40,6 +40,7 @@ from studio_service.foundry_config import (
     _probe_http,
 )
 from studio_service.image_utils import slugify
+from studio_service.path_sandbox import clamp_pack_list
 from studio_service.image_forge import (
     _backend_available,
     choose_backend,
@@ -250,13 +251,19 @@ def forge_audio_pack(
     bgm_dir.mkdir(parents=True, exist_ok=True)
     res_dir.mkdir(parents=True, exist_ok=True)
 
+    # Caller-controlled pack lists are clamped to their first 32 entries
+    # (m3 / R18, silent clamp like the other path_sandbox clamps): a
+    # 500-kind pack forges 32 kinds instead of rendering 500 WAVs.
+    sfx_kinds = clamp_pack_list(sfx_kinds or list(DEFAULT_SFX))
+    bgm_tracks = clamp_pack_list(bgm_tracks or list(DEFAULT_BGM))
+
     sfx_records = [
         synthesize_ui_sfx(kind, sfx_dir / f"ui_{kind}.wav", cfg=c)
-        for kind in (sfx_kinds or list(DEFAULT_SFX))
+        for kind in sfx_kinds
     ]
     bgm_records = [
         synthesize_bgm_loop(track, bgm_dir / f"{track}.wav", duration_s=8.0, cfg=c)
-        for track in (bgm_tracks or list(DEFAULT_BGM))
+        for track in bgm_tracks
     ]
     # M14: one AudioStreamRandomizer per SFX cue, on its named bus. The
     # forge's default SFX are all UI sounds (ui_tap, ui_confirm, ...), so
