@@ -374,3 +374,37 @@ This branch creates `docs/handbooks/README.md` fresh (main has no
 `docs/handbooks/` yet). Other unmerged handbook branches do the same, so the
 READMEs will conflict at merge time in any order — pre-existing pattern,
 merge-time resolution is Glenn's call.
+
+## v1.1 (6 Dec 2026) — Patched
+
+- **File:** `godot4_profiling_mobile_frame_budgets_complete_masterbook_v1_1.pdf` (1,230,145 bytes, 12 pp A4)
+- **Notes:** `~/workspace/research_notes/godot4-profiling-mobile-frame-budgets-master-handbook-notes.md` (§7 v1.1 delta, 744 lines)
+
+Exactly 3 content change sites, all in Packs 5 and 9; everything else
+byte-identical (decoder, prompts, golden rules, Packs 1–4, 6–8, 10 unchanged).
+
+- **C1 FIXED** — Pack 5 §2 ubershader table row now reads "Ubershaders
+  (Godot 4.4+, Vulkan/Mobile Only)" with "inert on gl_compatibility" stated
+  in-book; the "second launch 100% hitch-free" absolute claim is gone.
+- **C2 FIXED** — Pack 5 §1 warmup step 1 now says "place tiny warmup meshes
+  INSIDE the active camera frustum (behind UI overlay!)".
+- **C3 FIXED** — Pack 9 §1 soak command is now `--quit-after 300`, safe to
+  paste.
+- **C4 STILL WRONG** — Pack 7 untouched; "Godot 4.4+ ships built-in Jolt"
+  still printed with no opt-in / no 4.6-default note. Keep attaching the
+  Jolt opt-in correction to every Pack 7 citation (D12).
+- **N1 (new, residual C2 caveat)** — the warmup snippet *code* is unchanged:
+  it still does `mi.position = Vector3(0, 0, -2)` + `add_child(mi)` with no
+  camera creation/verification. A builder copying the code verbatim onto a
+  2D loading screen still warms nothing. Carried as a build requirement
+  (D11 scope), not a new book error.
+- **N2 (new, metadata regression)** — v1.1 dropped the Subject metadata
+  v1.0 carried (Title + Author only now).
+
+Decisions D11–D13: D11 adopt the v1.1 warmup wording for the D8 build,
+keeping the camera-guarantee requirement (warm up under the 3D scene's
+camera or a warmup SubViewport; assert a PSO compile happened). D12 keep
+attaching the Jolt opt-in correction (D5 explicitly declining Jolt for
+TacPlanShooter stands). D13 delta track, not a full re-audit.
+
+Vault fit unchanged: Pack 3 + Pack 9 only.
