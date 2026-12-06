@@ -65,6 +65,45 @@ import re
 import urllib.parse
 from pathlib import Path
 
+# --- Frozen-build root / output overrides (W3) ---
+# Under a PyInstaller --onedir build, ``__file__`` resolves inside the
+# bundle dir, so a ``__file__``-relative ROOT would make default forge
+# outputs land next to the exe (Pack 7 decoder row 3: never write state
+# to the install dir). ``VAULT_ROOT`` re-roots the whole vault;
+# ``VAULT_OUTPUT_DIR`` re-roots only the default output base
+# (``generated_bundles/``). Both are honoured before the
+# ``__file__``-relative default, and both are empty-or-unset by default,
+# so source runs are unchanged. A frozen service points them at
+# ``%LOCALAPPDATA%`` (or a caller-chosen dir) instead of the bundle dir.
+VAULT_ROOT_ENV = "VAULT_ROOT"
+VAULT_OUTPUT_DIR_ENV = "VAULT_OUTPUT_DIR"
+
+
+def resolve_vault_root(fallback: str | Path) -> Path:
+    """Vault root: ``VAULT_ROOT`` wins, else the ``__file__``-relative fallback.
+
+    An empty/whitespace-only value is treated as unset. The result is
+    always resolved; the directory need not exist yet (a frozen service
+    may point at a fresh ``%LOCALAPPDATA%`` dir).
+    """
+    override = os.environ.get(VAULT_ROOT_ENV, "").strip()
+    if override:
+        return Path(override).resolve()
+    return Path(fallback).resolve()
+
+
+def resolve_default_output_dir(root: str | Path) -> Path:
+    """Base dir for default forge outputs (the ``generated_bundles`` parent).
+
+    Precedence: ``VAULT_OUTPUT_DIR`` (used as-is) > ``VAULT_ROOT`` (its
+    ``generated_bundles``) > ``<root>/generated_bundles``. Callers append
+    their own ``default_rel`` (see :func:`sandboxed_output`).
+    """
+    override = os.environ.get(VAULT_OUTPUT_DIR_ENV, "").strip()
+    if override:
+        return Path(override).resolve()
+    return resolve_vault_root(root) / "generated_bundles"
+
 # --- Image dimensions (M36; copied from the forge_backgrounds clamp) ---
 MIN_IMAGE_DIMENSION = 256
 MAX_IMAGE_DIMENSION = 2560
@@ -225,12 +264,14 @@ def sandboxed_path(value: str | Path, root: str | Path) -> Path:
 def sandboxed_output(value: str | Path | None, default_rel: str, root: str | Path) -> Path:
     """Resolve a caller-supplied output root under ``root`` (M45).
 
-    ``None``/empty falls back to ``<root>/generated_bundles/<default_rel>``,
-    matching the previous ``resolve_output`` default. Anything else goes
-    through :func:`sandboxed_path`.
+    ``None``/empty falls back to ``<default-output-base>/<default_rel>``,
+    where the base is ``VAULT_OUTPUT_DIR`` when set, else
+    ``<VAULT_ROOT or root>/generated_bundles`` (W3) — so a frozen service
+    with the env override set never writes next to the exe. Anything
+    else goes through :func:`sandboxed_path`.
     """
     if value is None or str(value).strip() == "":
-        return Path(root).resolve() / "generated_bundles" / default_rel
+        return resolve_default_output_dir(root) / default_rel
     return sandboxed_path(value, root)
 
 

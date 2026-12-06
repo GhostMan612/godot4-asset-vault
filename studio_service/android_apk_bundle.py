@@ -19,20 +19,27 @@ import zipfile
 import numpy as np
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+# W3: _CODE_ROOT is the checkout/bundle dir (sys.path + code lookups);
+# ROOT additionally honours VAULT_ROOT, so default outputs can live
+# outside the bundle dir under a frozen build.
+_CODE_ROOT = Path(__file__).resolve().parent.parent
+if str(_CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_CODE_ROOT))
 
 from studio_service.foundry_config import FoundryConfig
 from studio_service.image_utils import slugify, write_wav_mono
 from studio_service.path_sandbox import (
     clamp_bgm_duration,
     clamp_dimension,
+    resolve_default_output_dir,
+    resolve_vault_root,
     sandboxed_path,
 )
 from studio_service.tcs_audio_bridge import request_tcs_audio
 
-BUNDLES_DIR = ROOT / "generated_bundles"
+ROOT = resolve_vault_root(_CODE_ROOT)
+
+BUNDLES_DIR = resolve_default_output_dir(ROOT)
 
 MIPMAP_SIZES = {
     "mipmap-mdpi": 48,
@@ -634,7 +641,7 @@ def generate_background_asset(
                     c,
                 )
             else:
-                sys.path.insert(0, str(ROOT / "tools"))
+                sys.path.insert(0, str(_CODE_ROOT / "tools"))
                 import local_image_backend
 
                 res = local_image_backend.generate_sheet_image(

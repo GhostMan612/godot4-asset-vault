@@ -12,8 +12,15 @@ import sys
 import tempfile
 import urllib.parse
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+# W3: _CODE_ROOT is the checkout/bundle dir (sys.path + code lookups);
+# ROOT additionally honours VAULT_ROOT, so default outputs can live
+# outside the bundle dir under a frozen build.
+_CODE_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_CODE_ROOT))
+
+from studio_service.path_sandbox import resolve_vault_root, sandboxed_path
+
+ROOT = resolve_vault_root(_CODE_ROOT)
 
 from studio_service.android_apk_bundle import (
     BUNDLES_DIR,
@@ -26,7 +33,6 @@ from studio_service.forge_pipeline import forge_audio_pack, forge_full_package, 
 from studio_service.foundry_config import FoundryConfig
 from studio_service.image_utils import slugify
 from studio_service.image_forge import forge_backgrounds, forge_splash_screens, forge_sprite_package, forge_ui_kit
-from studio_service.path_sandbox import sandboxed_path
 
 # Max JSON request body: forge calls are small; anything bigger is a
 # mistake or an abuse attempt (m22). Oversize bodies get 413.

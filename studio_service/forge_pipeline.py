@@ -24,9 +24,16 @@ import sys
 import tomllib
 import zipfile
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+# W3: _CODE_ROOT is the checkout/bundle dir (sys.path + code lookups);
+# ROOT additionally honours VAULT_ROOT, so default outputs can live
+# outside the bundle dir under a frozen build.
+_CODE_ROOT = Path(__file__).resolve().parent.parent
+if str(_CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_CODE_ROOT))
+
+from studio_service.path_sandbox import resolve_vault_root
+
+ROOT = resolve_vault_root(_CODE_ROOT)
 
 from studio_service.android_apk_bundle import (
     generate_android_apk_package,
@@ -115,7 +122,7 @@ def _git_sha() -> str:
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
+            cwd=_CODE_ROOT,
             capture_output=True,
             text=True,
             timeout=10,
