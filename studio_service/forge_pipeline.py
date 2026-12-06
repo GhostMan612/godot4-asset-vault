@@ -72,6 +72,14 @@ DEFAULT_BGM = ("title_theme", "menu_ambient", "gameplay_bgm")
 # 32,935,781 B — wall time -91.5%, size +0.55% (limit <5%).
 ZIP_STORED_SUFFIXES = frozenset({".png", ".wav", ".zip"})
 
+# R24 (m4): response-size discipline for forge_full_package. The MCP
+# response defaults to a summary; the full artifact array is opt-in via
+# include_artifacts and paginated per the Track 12 amendment (Pack 6
+# shape): at most this many rows per page, with total_matches and a
+# next_offset cursor for the following page.
+FORGE_ARTIFACT_PAGE_SIZE = 50
+FORGE_SUMMARY_MAX_BYTES = 16 * 1024
+
 
 def _public_config(cfg: FoundryConfig) -> dict:
     """The forge_status config block, with secrets and local paths
@@ -332,6 +340,35 @@ def _collect_artifacts(stage: Path, self_name: str = "forge_manifest.json") -> l
     return artifacts
 
 
+def _paginate_artifacts(
+    artifacts: list[dict],
+    offset: int,
+    page_size: int = FORGE_ARTIFACT_PAGE_SIZE,
+) -> tuple[list[dict], int, int | None]:
+    """Pack 6 pagination shape (R24 amendment): one page of at most
+    ``page_size`` rows, the total match count, and a ``next_offset`` cursor
+    for the following page (``None`` when this page is the last). A
+    negative offset clamps to 0; an offset past the end yields an empty
+    page with no next cursor."""
+    total = len(artifacts)
+    start = max(0, int(offset))
+    page = artifacts[start : start + page_size]
+    end = start + len(page)
+    next_offset = end if end < total else None
+    return page, total, next_offset
+
+
+def _summary_response(manifest: dict, manifest_path: Path) -> dict:
+    """R24 default MCP response: every manifest field except the
+    (potentially huge) ``artifacts`` array, plus the on-disk path of the
+    full manifest. The full manifest — artifacts array included — is
+    still written to ``forge_manifest.json`` unchanged; callers that need
+    the array read it from disk or opt in with ``include_artifacts``."""
+    summary = {k: v for k, v in manifest.items() if k != "artifacts"}
+    summary["manifest_path"] = str(manifest_path)
+    return summary
+
+
 def forge_full_package(
     brief: str,
     app_name: str = "SovereignApp",
@@ -341,9 +378,20 @@ def forge_full_package(
     backend: str = "auto",
     seed: int | None = None,
     include_play_store: bool = True,
+    include_artifacts: bool = False,
+    artifact_offset: int = 0,
     cfg: FoundryConfig | None = None,
 ) -> dict:
-    """Brief -> complete asset forge pack (images, audio, Play Store, ZIP)."""
+    """Brief -> complete asset forge pack (images, audio, Play Store, ZIP).
+
+    R24: the returned dict is a summary by default (counts, ``zip_path``,
+    ``zip_sha256``, ``output_dir`` — everything except the ``artifacts``
+    array; under 16 KB), while the full manifest is still written to
+    ``forge_manifest.json`` on disk unchanged. Pass
+    ``include_artifacts=True`` to restore the artifact array, paginated
+    at most 50 rows per page with ``total_matches`` and a ``next_offset``
+    cursor; ``artifact_offset`` selects the page.
+    """
     c = cfg or FoundryConfig()
     slug = slugify(app_name)
     out_dir = resolve_output(output_root, f"{slug}_forge_pack")
@@ -445,8 +493,19 @@ def forge_full_package(
     manifest["zip_path"] = str(zip_path)
     manifest["zip_sha256"] = sha256_of(zip_path)
     manifest["zip_size_mb"] = round(zip_path.stat().st_size / (1024 * 1024), 2)
+    # R24: the on-disk manifest keeps its full shape (artifacts array
+    # included) — only the returned MCP response is slimmed down.
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return manifest
+    if include_artifacts:
+        page, total_matches, next_offset = _paginate_artifacts(artifacts, artifact_offset)
+        response = dict(manifest)
+        response["artifacts"] = page
+        response["artifact_offset"] = max(0, int(artifact_offset))
+        response["artifact_page_size"] = FORGE_ARTIFACT_PAGE_SIZE
+        response["total_matches"] = total_matches
+        response["next_offset"] = next_offset
+        return response
+    return _summary_response(manifest, manifest_path)
 
 
 def run_self_test() -> dict:
