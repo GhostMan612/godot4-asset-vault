@@ -63,6 +63,21 @@ streamable-HTTP client will not interoperate with it; use the stdio
 transport for that. Request bodies are capped at 1 MiB (413 over the
 cap, m22), like the REST API below.
 
+Auth (R7): the `--http` endpoint is authenticated with the same shape
+as the REST API — send `X-Vault-API-Key: <key>` or
+`Authorization: Bearer <key>`; `/health` stays open, `/tools` and
+`POST /mcp` return 401 without a valid key. With `VAULT_API_KEY` set
+that key is used. With no key set the server mints a random
+per-session token at startup, prints it once to stderr, and writes
+it to a 0600 file at `generated_bundles/.mcp_http_token`, so `--http`
+is never unauthenticated by default; restart the server for a fresh
+token. Never bind a non-localhost address without a key — the server
+prints a warning (the endpoint is then guarded only by the ephemeral
+per-session token). Accepted connections carry a 30 s socket timeout,
+so an idle peer is dropped instead of holding a server thread. There
+is no Origin/Host allow-list on this endpoint (tracked separately as
+B1, pending decision D18).
+
 The REST forge API is also available on `127.0.0.1:8787`
 (`python studio_service/vault_rest_api.py`). Host and port come from
 `VAULT_API_HOST` / `VAULT_API_PORT` (CLI `--host` / `--port` override).
@@ -218,7 +233,7 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | `TCS_API_URL` | `http://127.0.0.1:8000` | TCS REST |
 | `TCS_DAW_HOST` / `TCS_DAW_PORT` | `127.0.0.1` / `9450` | DAW IPC |
 | `VAULT_API_HOST` / `VAULT_API_PORT` | `127.0.0.1` / `8787` | REST forge |
-| `VAULT_API_KEY` | unset (no auth) | REST forge API key (401 without it) |
+| `VAULT_API_KEY` | unset (per-session token for MCP `--http`; no auth for REST) | REST + MCP `--http` API key (401 without it) |
 
 **Platform defaults (G2).** The path setting above (`TCS_REPO_DIR`) keeps
 its Windows default on Windows only; on Linux/macOS it defaults to unset.
