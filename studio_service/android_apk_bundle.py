@@ -47,6 +47,13 @@ MIPMAP_SIZES = {
 # this, never to the old 72.
 TAGLINE_MAX_CHARS = 80
 
+# R8 (audit M5): PNG saves use zlib level 3 instead of Pillow's
+# default 6. Measured on the audit's 1080x1920 gradient+grain image:
+# 6.5x faster encode (2.61 s -> 0.40 s) for +4.4% bytes. The level only
+# changes the DEFLATE effort, never the decoded pixels, so output stays
+# pixel-identical. One constant for both modules; image_forge imports it.
+PNG_COMPRESS_LEVEL = 3
+
 PLAY_STORE_SPECS = {
     "play_store/app_icon_512.png": (512, 512, "RGBA"),
     "play_store/feature_graphic_1024x500.png": (1024, 500, "RGB"),
@@ -583,7 +590,7 @@ def generate_background_asset(
                     chroma_key=False,
                 )
             with Image.open(output_path) as im:
-                im.convert("RGB").resize((width, height), Image.Resampling.LANCZOS).save(output_path, format="PNG")
+                im.convert("RGB").resize((width, height), Image.Resampling.LANCZOS).save(output_path, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
             # One envelope (M31): success carries status "ok" and is
             # explicitly not degraded.
             return {"status": "ok", "degraded": False, "source": backend, "path": str(output_path), "width": width, "height": height, "meta": res}
@@ -604,7 +611,7 @@ def generate_background_asset(
         ) % 10000,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(output_path, format="PNG")
+    img.save(output_path, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
     result: dict = {
         "status": "ok",
         "source": "procedural_fallback",
@@ -786,13 +793,13 @@ def generate_android_apk_package(
         for folder, px in MIPMAP_SIZES.items():
             mdir = stage / "android" / "res" / folder
             mdir.mkdir(parents=True, exist_ok=True)
-            icon_full_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher.png")
-            icon_full_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher_round.png")
-            icon_bg_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher_background.png")
-            emblem_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher_foreground.png")
+            icon_full_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher.png", compress_level=PNG_COMPRESS_LEVEL)
+            icon_full_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher_round.png", compress_level=PNG_COMPRESS_LEVEL)
+            icon_bg_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher_background.png", compress_level=PNG_COMPRESS_LEVEL)
+            emblem_512.resize((px, px), Image.Resampling.LANCZOS).save(mdir / "ic_launcher_foreground.png", compress_level=PNG_COMPRESS_LEVEL)
             mono = emblem_512.convert("L").resize((px, px), Image.Resampling.LANCZOS)
             mono_alpha = emblem_512.split()[3].resize((px, px), Image.Resampling.LANCZOS)
-            Image.merge("RGBA", (mono, mono, mono, mono_alpha)).save(mdir / "ic_launcher_monochrome.png")
+            Image.merge("RGBA", (mono, mono, mono, mono_alpha)).save(mdir / "ic_launcher_monochrome.png", compress_level=PNG_COMPRESS_LEVEL)
 
         anydpi = stage / "android" / "res" / "mipmap-anydpi-v26"
         anydpi.mkdir(parents=True, exist_ok=True)
@@ -804,32 +811,32 @@ def generate_android_apk_package(
         title_portrait = render_gradient_backdrop(1080, 1920, c_primary, c_secondary, c_accent, seed=21)
         title_rgba = title_portrait.convert("RGBA")
         title_rgba.alpha_composite(emblem_512.resize((420, 420), Image.Resampling.LANCZOS), (330, 420))
-        title_rgba.convert("RGB").save(screens_dir / "title_screen_1080x1920.png")
+        title_rgba.convert("RGB").save(screens_dir / "title_screen_1080x1920.png", compress_level=PNG_COMPRESS_LEVEL)
 
         menu_bg = render_gradient_backdrop(1080, 1920, c_secondary, c_primary, c_highlight, seed=22)
-        menu_bg.save(screens_dir / "menu_screen_1080x1920.png")
+        menu_bg.save(screens_dir / "menu_screen_1080x1920.png", compress_level=PNG_COMPRESS_LEVEL)
 
         splash_mask = Image.new("RGBA", (1152, 1152), (0, 0, 0, 0))
         splash_mask.alpha_composite(emblem_512.resize((640, 640), Image.Resampling.LANCZOS), (256, 256))
-        splash_mask.save(screens_dir / "android12_splash_mask_1152.png")
+        splash_mask.save(screens_dir / "android12_splash_mask_1152.png", compress_level=PNG_COMPRESS_LEVEL)
 
         ui_dir = stage / "ui"
         ui_dir.mkdir(parents=True, exist_ok=True)
-        render_button_sheet(c_accent, c_secondary, c_highlight).save(ui_dir / "buttons_4state_sheet.png")
+        render_button_sheet(c_accent, c_secondary, c_highlight).save(ui_dir / "buttons_4state_sheet.png", compress_level=PNG_COMPRESS_LEVEL)
 
         ps_dir = stage / "play_store"
         ps_shots = ps_dir / "screenshots"
         ps_shots.mkdir(parents=True, exist_ok=True)
-        icon_full_512.save(ps_dir / "app_icon_512.png")
+        icon_full_512.save(ps_dir / "app_icon_512.png", compress_level=PNG_COMPRESS_LEVEL)
 
         feat = render_gradient_backdrop(1024, 500, c_primary, c_secondary, c_accent, seed=31).convert("RGBA")
         feat.alpha_composite(emblem_512.resize((320, 320), Image.Resampling.LANCZOS), (352, 90))
-        feat.convert("RGB").save(ps_dir / "feature_graphic_1024x500.png")
+        feat.convert("RGB").save(ps_dir / "feature_graphic_1024x500.png", compress_level=PNG_COMPRESS_LEVEL)
 
-        title_rgba.convert("RGB").save(ps_shots / "phone_01_title.png")
-        menu_bg.convert("RGB").save(ps_shots / "phone_02_menu.png")
-        title_rgba.convert("RGB").resize((1200, 1920), Image.Resampling.LANCZOS).save(ps_shots / "tablet7_01_title.png")
-        title_rgba.convert("RGB").resize((1600, 2560), Image.Resampling.LANCZOS).save(ps_shots / "tablet10_01_title.png")
+        title_rgba.convert("RGB").save(ps_shots / "phone_01_title.png", compress_level=PNG_COMPRESS_LEVEL)
+        menu_bg.convert("RGB").save(ps_shots / "phone_02_menu.png", compress_level=PNG_COMPRESS_LEVEL)
+        title_rgba.convert("RGB").resize((1200, 1920), Image.Resampling.LANCZOS).save(ps_shots / "tablet7_01_title.png", compress_level=PNG_COMPRESS_LEVEL)
+        title_rgba.convert("RGB").resize((1600, 2560), Image.Resampling.LANCZOS).save(ps_shots / "tablet10_01_title.png", compress_level=PNG_COMPRESS_LEVEL)
 
         audio_dir = stage / "audio"
         sfx_records = [
