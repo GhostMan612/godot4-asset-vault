@@ -32,6 +32,18 @@ existing ``forge_backgrounds`` shape of ``min(MAX, max(MIN, value))``):
   (``MIN/MAX_CFG_GUIDANCE``). Audio pack lists (m3 / R18): each of
   ``sfx_kinds`` / ``bgm_tracks`` is truncated to its first
   ``MAX_AUDIO_PACK_ITEMS`` (32) entries.
+- Ingested WAV input (m16 / R19): a WAV read off disk is refused when
+  its on-disk size exceeds ``MAX_INPUT_WAV_BYTES`` (200 MB, matching
+  Pack 6's example ``max_filesize``) or its header duration exceeds
+  ``MAX_INPUT_WAV_SECONDS`` (600 s). The size check runs on
+  ``os.path.getsize`` BEFORE ``wave.open``; the duration check runs on
+  the header's frames/rate BEFORE ``readframes`` — so an over-cap file
+  is refused before any NumPy allocation. 600 s is 5x the longest
+  procedural loop the forge itself produces (``MAX_DURATION_S``,
+  120 s), leaving ample headroom for ambience/long cues while bounding
+  a single ingest; the byte cap bounds the allocation at any rate
+  (600 s of 48 kHz stereo 16-bit is ~115 MB, under the byte cap, and
+  a higher-rate file hits the byte cap first).
 - Image-API URLs: only ``http``/``https`` with a host. ``file://`` and
   every other scheme are rejected (m25). No host allowlist: a local
   OpenAI-compatible server (including localhost) is a legitimate endpoint.
@@ -44,6 +56,7 @@ have the vault root on ``sys.path`` first (they already do this for
 
 from __future__ import annotations
 
+import os
 import re
 import urllib.parse
 from pathlib import Path
@@ -80,6 +93,51 @@ MAX_CFG_GUIDANCE = 30.0
 # A pack list is one WAV render + one manifest entry per item; 500 kinds
 # would be 500 renders. 32 bounds a pack to 32 SFX + 32 BGM at most.
 MAX_AUDIO_PACK_ITEMS = 32
+
+# --- Ingested WAV input caps (m16 / R19) ---
+# A WAV on disk is caller-controlled input: an uncapped ``readframes``
+# allocates frames * channels * 2 bytes of PCM (plus the float32 copy),
+# so a multi-GB file — or a small file whose header claims hours of
+# audio — exhausts memory before any cue work happens. 200 MB matches
+# Pack 6's example ``max_filesize``; 600 s is 5x the longest procedural
+# loop the forge produces (MAX_DURATION_S, 120 s). Both caps are
+# enforced by the two helpers below, in both WAV loaders.
+MAX_INPUT_WAV_BYTES = 200 * 1024 * 1024
+MAX_INPUT_WAV_SECONDS = 600.0
+
+
+def check_wav_input_size(path: str | Path) -> None:
+    """Refuse an ingested WAV whose on-disk size exceeds MAX_INPUT_WAV_BYTES.
+
+    Runs BEFORE ``wave.open``: an over-cap file is refused without ever
+    opening it, so no header parse and no NumPy allocation can happen
+    for it (m16 / R19). Raises ``ValueError`` naming the cap.
+    """
+    size = os.path.getsize(path)
+    if size > MAX_INPUT_WAV_BYTES:
+        raise ValueError(
+            f"refusing WAV {path}: {size} bytes exceeds the "
+            f"MAX_INPUT_WAV_BYTES cap of {MAX_INPUT_WAV_BYTES} bytes"
+        )
+
+
+def check_wav_input_duration(nframes: int, rate: int, path: str | Path) -> None:
+    """Refuse an ingested WAV whose header duration exceeds MAX_INPUT_WAV_SECONDS.
+
+    Runs AFTER ``wave.open`` (frames/rate come from the header) but
+    BEFORE ``readframes`` / any NumPy allocation, so a header that
+    claims hours of audio is refused without allocating for it. A
+    zero/negative rate cannot yield a duration, so it is refused too.
+    Raises ``ValueError`` naming the cap.
+    """
+    if rate <= 0:
+        raise ValueError(f"refusing WAV {path}: invalid sample rate {rate}")
+    duration = nframes / rate
+    if duration > MAX_INPUT_WAV_SECONDS:
+        raise ValueError(
+            f"refusing WAV {path}: {duration:.1f}s exceeds the "
+            f"MAX_INPUT_WAV_SECONDS cap of {MAX_INPUT_WAV_SECONDS:.0f}s"
+        )
 
 _CUE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f]")
