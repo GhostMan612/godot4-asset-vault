@@ -48,6 +48,15 @@ from studio_service.tcs_audio_bridge import AUDIO_SOURCES, probe_tcs, tcs_genera
 DEFAULT_SFX = ("tap", "swipe", "confirm", "back", "error", "unlock")
 DEFAULT_BGM = ("title_theme", "menu_ambient", "gameplay_bgm")
 
+# R11 (m12): entries whose bytes are already compressed gain nothing from
+# DEFLATE and only burn zlib CPU — PNGs carry their own zlib stream, the
+# Play Store bundle is itself a DEFLATED ZIP, and the synthesized WAVs
+# deflate to only ~94% here. Store them instead. Measured 6 Dec 2026 on
+# the 31 MB procedural pack (median of 3 ZIP-only reps, same out_dir):
+# all-DEFLATED 11.42 s / 32,755,634 B; STORED .png/.wav/.zip 0.97 s /
+# 32,935,781 B — wall time -91.5%, size +0.55% (limit <5%).
+ZIP_STORED_SUFFIXES = frozenset({".png", ".wav", ".zip"})
+
 
 def _public_config(cfg: FoundryConfig) -> dict:
     """The forge_status config block, with secrets and local paths
@@ -345,7 +354,12 @@ def forge_full_package(
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for fp in sorted(out_dir.rglob("*")):
             if fp.is_file():
-                zf.write(fp, (Path(slug) / fp.relative_to(out_dir)).as_posix())
+                arcname = (Path(slug) / fp.relative_to(out_dir)).as_posix()
+                # R11: already-compressed entries are stored, not deflated.
+                if fp.suffix.lower() in ZIP_STORED_SUFFIXES:
+                    zf.write(fp, arcname, compress_type=zipfile.ZIP_STORED)
+                else:
+                    zf.write(fp, arcname)
 
     artifacts = _collect_artifacts(out_dir)
     manifest["artifacts"] = artifacts

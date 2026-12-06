@@ -20,6 +20,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,7 +32,11 @@ if str(ROOT) not in sys.path:
 
 from studio_service import benchmark  # noqa: E402
 from studio_service.android_apk_bundle import render_gradient_backdrop  # noqa: E402
-from studio_service.forge_pipeline import forge_full_package, forge_status  # noqa: E402
+from studio_service.forge_pipeline import (
+    ZIP_STORED_SUFFIXES,
+    forge_full_package,
+    forge_status,
+)  # noqa: E402
 from studio_service.foundry_config import FoundryConfig  # noqa: E402
 from studio_service.loudness import integrated_loudness  # noqa: E402
 
@@ -349,6 +354,24 @@ class TestLiveBenchmarks(unittest.TestCase):
             record = benchmark.measure(_forge, reps=1, profile=False)
             self.assertGreater(record["median_s"], 0.0)
             self.assertEqual(result.get("status"), "ok")
+            # R11: already-compressed entries are stored, not deflated;
+            # everything else keeps DEFLATE.
+            with zipfile.ZipFile(result["zip_path"]) as zf:
+                stored = deflated = 0
+                for info in zf.infolist():
+                    suffix = Path(info.filename).suffix.lower()
+                    if suffix in ZIP_STORED_SUFFIXES:
+                        self.assertEqual(
+                            info.compress_type, zipfile.ZIP_STORED, info.filename
+                        )
+                        stored += 1
+                    else:
+                        self.assertEqual(
+                            info.compress_type, zipfile.ZIP_DEFLATED, info.filename
+                        )
+                        deflated += 1
+                self.assertGreater(stored, 0)
+                self.assertGreater(deflated, 0)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
