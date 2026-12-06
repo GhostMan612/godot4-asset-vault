@@ -49,8 +49,10 @@ from studio_service.android_apk_bundle import (
 )
 from studio_service.foundry_config import FoundryConfig
 from studio_service.image_utils import (
+    MAX_IMAGE_RESPONSE_BYTES,
     chroma_key_and_despill,
     http_json as _http_json,
+    read_bounded,
     slugify,
     sobel_normal_and_spec,
 )
@@ -276,13 +278,15 @@ def _generate_via_api(
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+        # R22: the generations response carries the base64 image, so it is
+        # bounded by the 64 MiB image-payload cap, not the 10 MiB JSON cap.
+        data = json.loads(read_bounded(resp, MAX_IMAGE_RESPONSE_BYTES).decode("utf-8"))
     item = data["data"][0]
     if item.get("b64_json"):
         raw = base64.b64decode(item["b64_json"])
     elif item.get("url"):
         with urllib.request.urlopen(validate_http_url(item["url"]), timeout=120) as resp:
-            raw = resp.read()
+            raw = read_bounded(resp, MAX_IMAGE_RESPONSE_BYTES)
     else:
         raise RuntimeError("image API response contained neither b64_json nor url")
     output_path.parent.mkdir(parents=True, exist_ok=True)

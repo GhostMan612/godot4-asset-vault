@@ -18,7 +18,12 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio_service.image_utils import slugify
+from studio_service.image_utils import (
+    MAX_IMAGE_RESPONSE_BYTES,
+    MAX_JSON_RESPONSE_BYTES,
+    read_bounded,
+    slugify,
+)
 from studio_service.path_sandbox import atomic_write_bytes, atomic_write_text
 
 VENDOR_DIR = ROOT / "vendor"
@@ -49,17 +54,25 @@ DEFAULT_POLYHAVEN_KEYWORDS: tuple[tuple[str, int], ...] = (
 )
 
 
-def fetch_bytes(url: str, timeout: int = 30) -> bytes:
+def fetch_bytes(url: str, timeout: int = 30,
+                max_bytes: int = MAX_IMAGE_RESPONSE_BYTES) -> bytes:
+    """GET ``url`` (HTTPS only) with the response body bounded by
+    ``max_bytes`` (R22). Defaults to the 64 MiB image-payload cap: CC0
+    downloads are zips / texture files. Over-cap responses raise
+    ``ResponseTooLargeError`` instead of being read unbounded."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https":
         raise ValueError(f"Non-HTTPS URL blocked: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+        return read_bounded(resp, max_bytes)
 
 
 def fetch_json(url: str, timeout: int = 30) -> dict:
-    return json.loads(fetch_bytes(url, timeout=timeout).decode("utf-8"))
+    """GET a JSON API response, bounded by the 10 MiB JSON cap (R22)."""
+    return json.loads(
+        fetch_bytes(url, timeout=timeout, max_bytes=MAX_JSON_RESPONSE_BYTES).decode("utf-8")
+    )
 
 
 

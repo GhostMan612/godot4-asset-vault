@@ -208,17 +208,62 @@ def sobel_normal_and_spec(
 # HTTP JSON (one stdlib POST/GET helper)
 # ---------------------------------------------------------------------------
 
-def http_json(url: str, payload: dict | None = None, timeout: int = 60) -> dict:
+# R22 (m17): caps for bounded outbound HTTP reads. Image payloads (CC0
+# downloads, image-API responses, which carry base64 image data) get 64 MiB;
+# plain JSON API responses get 10 MiB. Anything over the cap is refused
+# with an error — never silently truncated.
+MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_RESPONSE_BYTES = 64 * 1024 * 1024
+
+
+class ResponseTooLargeError(ValueError):
+    """An HTTP response exceeded the bounded-read cap (R22)."""
+
+
+def read_bounded(resp, max_bytes: int) -> bytes:
+    """Read an HTTP response with a hard size cap.
+
+    A ``Content-Length`` over ``max_bytes`` is refused before any body byte
+    is read. Otherwise a single ``resp.read(max_bytes + 1)`` bounds the
+    allocation to ``max_bytes + 1`` bytes even when the server streams
+    without (or lying about) ``Content-Length``; a body over the cap
+    raises :class:`ResponseTooLargeError` instead of being truncated.
+    """
+    headers = getattr(resp, "headers", None)
+    length = None
+    if headers is not None:
+        raw = headers.get("Content-Length")
+        if raw is not None:
+            try:
+                length = int(str(raw).strip())
+            except ValueError:
+                length = None  # malformed header: fall through to bounded read
+    if length is not None and length > max_bytes:
+        raise ResponseTooLargeError(
+            f"HTTP response Content-Length {length} exceeds cap of {max_bytes} bytes"
+        )
+    data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ResponseTooLargeError(
+            f"HTTP response exceeds cap of {max_bytes} bytes"
+        )
+    return data
+
+
+def http_json(url: str, payload: dict | None = None, timeout: int = 60,
+              max_bytes: int = MAX_JSON_RESPONSE_BYTES) -> dict:
     """POST ``payload`` as JSON (GET when ``payload`` is None) and parse
     the JSON response. Always sends ``Content-Type: application/json``
-    and ``Accept: application/json`` with a payload."""
+    and ``Accept: application/json`` with a payload. The response body is
+    bounded by ``max_bytes`` (R22); over-cap responses raise
+    :class:`ResponseTooLargeError`."""
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"}
     if data is not None:
         headers["Accept"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        return json.loads(read_bounded(resp, max_bytes).decode("utf-8"))
 
 
 # ---------------------------------------------------------------------------
