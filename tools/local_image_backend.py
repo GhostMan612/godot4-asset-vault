@@ -25,6 +25,24 @@ DEFAULT_NEGATIVE = (
     "blurry, anti-aliased halo, photorealistic background"
 )
 
+# R28 (m11): ComfyUI history poll cadence. Poll fast while a local job is
+# most likely to finish quickly, then back off so a long job does not
+# hammer the local server with a fresh HTTP round-trip every 0.25 s.
+POLL_INTERVAL_FAST_S = 0.25
+POLL_INTERVAL_SLOW_S = 1.0
+POLL_FAST_WINDOW_S = 10.0
+
+
+def poll_interval_s(elapsed_s: float) -> float:
+    """Sleep between ComfyUI history polls after ``elapsed_s`` of polling.
+
+    0.25 s for the first ~10 s (a fast local job is picked up up to
+    ~0.75 s sooner than the old fixed 1.0 s cadence), then 1.0 s — the
+    old cadence — for the rest of the job. The overall deadline is
+    untouched: only the spacing between polls changes.
+    """
+    return POLL_INTERVAL_FAST_S if elapsed_s < POLL_FAST_WINDOW_S else POLL_INTERVAL_SLOW_S
+
 CHROMA_SUFFIX = (
     "Completely flat uniform solid magenta (#FF00FF) background with zero grid lines, "
     "zero text, zero labels, and zero floor shadows."
@@ -112,6 +130,7 @@ def generate_via_comfyui(
     prompt_id = queued["prompt_id"]
 
     deadline = time.monotonic() + poll_timeout_s
+    poll_started = time.monotonic()
     image_meta = None
     while time.monotonic() < deadline:
         history = _http_json(f"{base}/history/{prompt_id}", timeout=30)
@@ -124,7 +143,7 @@ def generate_via_comfyui(
                     break
             if image_meta is not None:
                 break
-        time.sleep(1.0)
+        time.sleep(poll_interval_s(time.monotonic() - poll_started))
 
     if image_meta is None:
         raise TimeoutError(f"ComfyUI job {prompt_id} did not produce an image within {poll_timeout_s}s")
