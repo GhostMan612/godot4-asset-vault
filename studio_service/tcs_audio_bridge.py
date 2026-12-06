@@ -23,6 +23,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -45,6 +46,21 @@ from studio_service.image_utils import slugify
 # unbounded read lets a hostile DAW exhaust memory. 128 MiB is far
 # above any real render (10 min of 44.1 kHz mono 16-bit is ~50 MiB).
 MAX_TCS_REST_BYTES = 128 * 1024 * 1024
+
+# T2 (Pack 9 §9.1): bridge-boundary gates for DAW-bound params.
+# Every current caller is bounded upstream, so this is defense-in-
+# depth — but the bridge itself must enforce the gate, so a future
+# caller (or a direct MCP/REST exposure of these helpers) inherits
+# protection instead of forwarding a wild value to the DAW.
+# Durations clamp (the SFX branch's existing shape); LUFS and BPM
+# raise, because a wrong loudness target or tempo silently applied
+# is worse than a rejected request.
+BRIDGE_DURATION_MIN_S = 0.05
+BRIDGE_DURATION_MAX_S = 10.0
+BRIDGE_TARGET_LUFS_MIN = -70.0
+BRIDGE_TARGET_LUFS_MAX = 0.0
+BRIDGE_BPM_MIN = 40.0
+BRIDGE_BPM_MAX = 240.0
 
 # The audio-source list, in the order the forge tries them (m12/P45):
 # direct DAW IPC, MCP over HTTP, MCP over stdio, TCS REST, then the
@@ -255,6 +271,37 @@ def _copy_generated_wav(result: dict, output_path: Path) -> bool:
     return False
 
 
+def _clamp_duration_s(duration_s: float) -> float:
+    """Clamp a DAW-bound duration to the bridge window (T2).
+
+    The SFX branch's shape: 0.05–10.0 s. A wild value (the M36
+    ``duration_s=1e9`` case would allocate a ~350 GB linspace
+    downstream) is clamped, never forwarded.
+    """
+    value = float(duration_s)
+    if not math.isfinite(value):
+        raise ValueError(f"duration must be finite, got {duration_s!r}")
+    return min(BRIDGE_DURATION_MAX_S, max(BRIDGE_DURATION_MIN_S, value))
+
+
+def _validate_target_lufs(target_lufs: float) -> float:
+    """Validate a DAW-bound loudness target (T2): -70..0 LUFS."""
+    value = float(target_lufs)
+    if not math.isfinite(value) or not (BRIDGE_TARGET_LUFS_MIN <= value <= BRIDGE_TARGET_LUFS_MAX):
+        raise ValueError(
+            f"target_lufs {target_lufs!r} outside {BRIDGE_TARGET_LUFS_MIN}..{BRIDGE_TARGET_LUFS_MAX} LUFS"
+        )
+    return value
+
+
+def _validate_bpm(bpm: float) -> float:
+    """Validate a DAW-bound tempo (T2): 40–240 BPM."""
+    value = float(bpm)
+    if not math.isfinite(value) or not (BRIDGE_BPM_MIN <= value <= BRIDGE_BPM_MAX):
+        raise ValueError(f"bpm {bpm!r} outside {BRIDGE_BPM_MIN}..{BRIDGE_BPM_MAX} BPM")
+    return value
+
+
 def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float, output_path: Path, target_lufs: float, kind: str | None = None) -> dict:
     seed = _seed_from(prompt)
     if tool_name == "forge_game_sfx_batch":
@@ -269,7 +316,7 @@ def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float
             "seed": seed,
             "output_path": str(output_path.parent),
             "prefix": slugify(sfx_kind, fallback="audio", max_len=32),
-            "duration_sec": min(10.0, max(0.05, float(duration_s))),
+            "duration_sec": _clamp_duration_s(duration_s),
             "peak_db": -1.0,
             "import_first_to_track": -1,
         }
@@ -278,7 +325,7 @@ def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float
     if tool_name == "generate_ai_audio_stem":
         return {
             "prompt": prompt,
-            "duration_sec": float(duration_s),
+            "duration_sec": _clamp_duration_s(duration_s),
             "key": "Am",
             "bpm": 120.0,
             "backend": "auto",
@@ -290,7 +337,7 @@ def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float
             "end_beat": 8.0,
             "output_path": str(output_path),
             "tail_seconds": 2.0,
-            "target_lufs": target_lufs,
+            "target_lufs": _validate_target_lufs(target_lufs),
         }
     if tool_name == "export_adaptive_bgm_stems":
         return {
@@ -298,7 +345,7 @@ def _mcp_arguments(tool_name: str, prompt: str, category: str, duration_s: float
             "end_beat": 8.0,
             "output_path": str(output_path.parent),
             "layers": {"calm": [0], "combat": [1]},
-            "target_lufs": target_lufs,
+            "target_lufs": _validate_target_lufs(target_lufs),
         }
     if tool_name == "export_godot_audio_pack":
         return {"output_path": str(output_path.parent), "include_manifest": True, "bpm": 120.0}
@@ -399,7 +446,7 @@ def try_tcs_ipc_audio(
                 "seed": seed,
                 "output_dir": str(output_path.parent),
                 "prefix": slugify(prompt, fallback="audio", max_len=32),
-                "duration_sec": min(10.0, max(0.05, float(duration_s))),
+                "duration_sec": _clamp_duration_s(duration_s),
                 "peak_db": -1.0,
                 "import_first_to_track": -1,
             },
@@ -544,6 +591,9 @@ def tcs_generate_pack(
     cfg: FoundryConfig | None = None,
 ) -> dict | None:
     """Ask TCS to export its Godot audio pack over native IPC."""
+    # T2: validate before any socket activity — an out-of-range bpm
+    # raises ValueError here, never reaches _daw_rpc.
+    bpm = _validate_bpm(bpm)
     result = _daw_rpc("game.export_godot_pack", {"output_dir": str(output_dir), "include_manifest": True, "bpm": bpm}, timeout=40, cfg=cfg)
     if result is None:
         return None
