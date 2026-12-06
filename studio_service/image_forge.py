@@ -55,6 +55,7 @@ from studio_service.image_utils import (
     sobel_normal_and_spec,
 )
 from studio_service.path_sandbox import (
+    atomic_write_text,
     clamp_cfg_guidance,
     clamp_diffusion_steps,
     clamp_dimension,
@@ -621,8 +622,10 @@ def forge_sprite_package(
     # dir, because the sheet and the .tres always ship in the same pack.
     res_rel = Path(os.path.relpath(sheet_path, res_dir)).as_posix()
     tres = res_dir / f"{slug}_sprite_frames.tres"
-    tres.write_text(
-        _sprite_frames_resource(res_rel, slug, cols, rows, cell, frame_speed), encoding="utf-8"
+    # R21 (m15 slice 2): the .tres is a text deliverable — write it
+    # atomically so an interrupted forge leaves the previous file intact.
+    atomic_write_text(
+        tres, _sprite_frames_resource(res_rel, slug, cols, rows, cell, frame_speed)
     )
 
     manifest = {
@@ -660,7 +663,9 @@ def forge_sprite_package(
     # file_count is set BEFORE writing: the original code assigned it after
     # write_text, so the file on disk never contained the key at all.
     manifest["file_count"] = len(manifest["files"])
-    (out_dir / "pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # R21 (m15 slice 2): pack_manifest.json is a JSON deliverable — write
+    # it atomically so an interrupted forge leaves the previous one intact.
+    atomic_write_text(out_dir / "pack_manifest.json", json.dumps(manifest, indent=2) + "\n")
     return manifest
 
 
@@ -709,8 +714,10 @@ def forge_backgrounds(
             cfg=c,
         )
         records.append({"name": name, **gen})
-    (out_dir / "pack_manifest.json").write_text(
-        json.dumps({"status": "ok", "backgrounds": records}, indent=2) + "\n", encoding="utf-8"
+    # R21 (m15 slice 2): pack_manifest.json is a JSON deliverable.
+    atomic_write_text(
+        out_dir / "pack_manifest.json",
+        json.dumps({"status": "ok", "backgrounds": records}, indent=2) + "\n",
     )
     return {"status": "ok", "output_dir": str(out_dir), "backgrounds": records}
 
@@ -853,13 +860,17 @@ def forge_splash_screens(
     # threaded load. Records carry "source": "forge" because
     # forge_pipeline's manifest comprehension reads s["source"].
     scene_path = out_dir / "splash_scene.tscn"
-    scene_path.write_text(_splash_scene_text(), encoding="utf-8")
+    # R21 (m15 slice 2): the scene + transition + manifest are text/JSON
+    # deliverables — write them atomically so an interrupted forge leaves
+    # the previous files intact.
+    atomic_write_text(scene_path, _splash_scene_text())
     records.append({"name": "splash_scene", "source": "forge", "path": str(scene_path), "sha256": sha256_of(scene_path)})
     trans_path = out_dir / "scene_transition.gd"
-    trans_path.write_text(_scene_transition_script(), encoding="utf-8")
+    atomic_write_text(trans_path, _scene_transition_script())
     records.append({"name": "scene_transition", "source": "forge", "path": str(trans_path), "sha256": sha256_of(trans_path)})
-    (out_dir / "pack_manifest.json").write_text(
-        json.dumps({"status": "ok", "splash": records}, indent=2) + "\n", encoding="utf-8"
+    atomic_write_text(
+        out_dir / "pack_manifest.json",
+        json.dumps({"status": "ok", "splash": records}, indent=2) + "\n",
     )
     return {"status": "ok", "output_dir": str(out_dir), "splash": records}
 
@@ -986,16 +997,20 @@ def forge_ui_kit(
         "font_pressed_color": _theme_color(highlight, 1.0),
     }
     theme_path = out_dir / "forge_ui_theme.tres"
-    theme_path.write_text(
+    # R21 (m15 slice 2): the theme, demo scene and manifest are text/JSON
+    # deliverables — write them atomically so an interrupted forge leaves
+    # the previous files intact.
+    atomic_write_text(
+        theme_path,
         build_theme_tres(colors=theme_colors, panel_texture="panel_640x360.png"),
-        encoding="utf-8",
     )
     records.append({"name": "forge_ui_theme", "path": str(theme_path), "sha256": sha256_of(theme_path)})
     demo_path = out_dir / "ui_kit_demo.tscn"
-    demo_path.write_text(_ui_kit_demo_scene(), encoding="utf-8")
+    atomic_write_text(demo_path, _ui_kit_demo_scene())
     records.append({"name": "ui_kit_demo", "path": str(demo_path), "sha256": sha256_of(demo_path)})
-    (out_dir / "pack_manifest.json").write_text(
-        json.dumps({"status": "ok", "ui": records, "palette": pal}, indent=2) + "\n", encoding="utf-8"
+    atomic_write_text(
+        out_dir / "pack_manifest.json",
+        json.dumps({"status": "ok", "ui": records, "palette": pal}, indent=2) + "\n",
     )
     return {"status": "ok", "output_dir": str(out_dir), "ui": records}
 
