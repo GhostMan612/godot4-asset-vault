@@ -8,6 +8,10 @@ verifying ~25 of 600+ asset files: its REFERENCE_FILES pointed at a
 missed every pack directory, and it never checked manifests, hashes,
 dimensions, WAVs, or ``.tres``/``.tscn`` paths.
 
+Version floor: the vault's asset contract is Godot 4.0+ (see
+``docs/VERSION_FLOORS.md``); the verifier enforces the contract as written,
+not any newer engine feature.
+
 What this verifier actually checks (all paths repo-relative unless noted):
 
 - PNGs: every ``*.png`` in the tree parses as a PNG with nonzero IHDR
