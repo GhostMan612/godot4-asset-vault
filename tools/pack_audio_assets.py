@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
 # Path sandbox + GDScript escaping (M37). studio_service.path_sandbox is
 # stdlib-only, so this standalone tool can import it once ROOT is on sys.path.
 from studio_service.image_utils import db_to_linear, linear_to_db, write_wav_mono
+from studio_service.loudness import apply_k_weighted_lufs_norm, integrated_loudness
 from studio_service.path_sandbox import (
     MAX_INPUT_WAV_BYTES,  # noqa: F401  (re-exported: the R19 ingest cap)
     MAX_INPUT_WAV_SECONDS,  # noqa: F401  (re-exported: the R19 ingest cap)
@@ -44,6 +45,26 @@ DEFAULT_CUE_SHEET = ROOT / "audio" / "cue_sheet.json"
 LICENSES_MD_PATH = ROOT / "THIRD_PARTY_LICENSES.md"
 AUDIO_SECTION_START = "<!-- AUDIO_START -->"
 AUDIO_SECTION_END = "<!-- AUDIO_END -->"
+
+# R25 (m14): the game SFX/VO loudness anchor from the TCS handbook
+# (§7.3): -16 LUFS. Per-cue LUFS values in the manifest are documented
+# against this target, so a cue at -16 LUFS reads as on-target rather
+# than as an unanchored number. The anchor is documentation only — the
+# packer does not normalize to it unless a cue opts in via
+# target_lufs_db.
+GAME_SFX_VO_TARGET_LUFS = -16.0
+
+
+def _lufs_for_json(value: float) -> float | None:
+    """Round a LUFS measurement for the manifest record.
+
+    ``integrated_loudness`` returns ``-inf`` for digital silence (no
+    block passes the absolute gate); JSON has no -Infinity, so silence
+    is recorded as null rather than inventing a finite value.
+    """
+    if value == float("-inf") or value != value:
+        return None
+    return round(float(value), 2)
 
 
 def load_wav(path: Path) -> tuple[np.ndarray, int, int]:
@@ -241,6 +262,11 @@ def main() -> int:
             print(f"MISSING: {src}", file=sys.stderr)
             return 1
         audio, rate, channels = load_wav(src)
+        # R25 (m14): record BS.1770-4 integrated loudness per cue,
+        # before and after processing, from the shared loudness module
+        # — no reimplementation. Silence measures -inf and is recorded
+        # as null by _lufs_for_json.
+        lufs_before = integrated_loudness(audio, rate)
         processed = process_cue(
             audio,
             rate,
@@ -248,6 +274,13 @@ def main() -> int:
             int(cue.get("fade_ms", 3)),
             bool(cue.get("loop", False)),
         )
+        target_lufs = cue.get("target_lufs_db")
+        if target_lufs is not None:
+            # Opt-in LUFS targeting: the peak target stays the default
+            # unless the cue opts in. The shared normalizer caps at a
+            # -1 dBFS peak ceiling and leaves digital silence unchanged.
+            processed = apply_k_weighted_lufs_norm(processed, rate, float(target_lufs))
+        lufs_after = integrated_loudness(processed, rate)
         target = join_under(out_dir, f"{cue_id}.wav")
         write_wav_mono(target, processed, rate)
 
@@ -264,6 +297,10 @@ def main() -> int:
             "duration": round(len(processed) / rate, 4),
             "peak_db": round(linear_to_db(float(np.max(np.abs(processed)))), 2),
             "rms_db": round(linear_to_db(float(np.sqrt(np.mean(np.square(processed))))), 2),
+            # R25 (m14): LUFS per packed cue, measured before/after
+            # processing; null for digital silence.
+            "lufs_before": _lufs_for_json(lufs_before),
+            "lufs_after": _lufs_for_json(lufs_after),
             "sha256_16": digest,
             # A cue with no license field in the cue sheet has an UNKNOWN
             # license. It must never be given a license label by default:
@@ -272,6 +309,11 @@ def main() -> int:
             "license": cue.get("license") or "UNKNOWN",
             "source_url": cue.get("source_url") or "",
         }
+        # R25 (m14): record the opted-in LUFS target on the cue so the
+        # manifest shows why this cue was loudness-normalized; cues
+        # without the opt-in carry no such key.
+        if target_lufs is not None:
+            record["target_lufs_db"] = float(target_lufs)
         if record["license"] == "UNKNOWN":
             print(
                 f'WARNING: cue {cue_id} has no license field in the cue sheet; '

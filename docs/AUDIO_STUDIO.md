@@ -94,3 +94,21 @@ lands in the target game's `audio/packed/` folder with:
 
 Raw stems and generated masters should stay out of Git; only deliverables and
 the lightweight manifest are committed.
+
+## Packed cue loudness (LUFS)
+
+Each record in `audio_manifest.json` carries `lufs_before` and
+`lufs_after`: BS.1770-4 integrated loudness in LUFS, measured with the
+shared `studio_service/loudness.py` (`integrated_loudness`) on the
+source audio and on the packed clip respectively. Digital silence has
+no finite loudness and is recorded as `null`. No other manifest field
+changes shape.
+
+The values are anchored against the game SFX/VO target of **-16 LUFS**
+(TCS handbook §7.3): a cue at -16 LUFS reads as on-target, not as an
+unanchored number. The anchor is documentation only — the packer still
+normalizes to the cue's peak target (`target_peak_db`, default
+-1.5 dBFS) unless the cue opts in with `target_lufs_db`, in which case
+the packed clip is then normalized to that LUFS target instead (shared
+`apply_k_weighted_lufs_norm`, -1 dBFS peak ceiling, silence unchanged),
+and the manifest record echoes the chosen `target_lufs_db`.
