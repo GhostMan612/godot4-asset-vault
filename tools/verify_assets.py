@@ -119,6 +119,36 @@ class Verifier:
         self.root = root
         self.findings = []  # (kind, relpath, line, message)
         self.counts = {}
+        # Lazily built by _files(): the single-walk file index (R10/m10).
+        self._by_suffix = None
+
+    def _collect_files(self):
+        """Walk the tree exactly once (R10/m10) and bucket every file by
+        suffix. Every check dispatches over the collected lists instead
+        of re-walking the tree (the old code walked once per check:
+        .png, .wav, .tres, .tscn, manifests, .gdshader, .gd, ...).
+        Per-check ``.git`` filtering is preserved in _files(); the
+        walk itself is the only rglob left in the verifier."""
+        by_suffix = {}
+        for path in self.root.rglob("*"):
+            if path.is_file():
+                by_suffix.setdefault(path.suffix, []).append(path)
+        for paths in by_suffix.values():
+            paths.sort()
+        self._by_suffix = by_suffix
+
+    def _files(self, suffix, skip_git=True):
+        """Files with the given suffix, in sorted order, from the single
+        collected walk. ``skip_git`` mirrors the per-check
+        ``".git" in path.parts`` guard the old per-check rglobs carried;
+        the one check that never had it (check_gd_color_bytes) passes
+        False so its file set is unchanged."""
+        if self._by_suffix is None:
+            self._collect_files()
+        paths = self._by_suffix.get(suffix, [])
+        if skip_git:
+            return [p for p in paths if ".git" not in p.parts]
+        return list(paths)
 
     def fail(self, kind, path, line, message):
         rel = path.relative_to(self.root) if isinstance(path, Path) else path
@@ -178,18 +208,14 @@ class Verifier:
     # -- checks ------------------------------------------------------------
 
     def check_pngs(self):
-        for path in sorted(self.root.rglob("*.png")):
-            if ".git" in path.parts:
-                continue
+        for path in self._files(".png"):
             try:
                 self.png_info(path)
             except (ValueError, OSError, struct.error) as exc:
                 self.fail("BAD_PNG", path, None, str(exc))
 
     def check_wavs(self):
-        for path in sorted(self.root.rglob("*.wav")):
-            if ".git" in path.parts:
-                continue
+        for path in self._files(".wav"):
             try:
                 channels, sampwidth, framerate = self.wav_info(path)
             except (wave.Error, EOFError, OSError) as exc:
@@ -211,41 +237,38 @@ class Verifier:
         import re
 
         ext_re = re.compile(r'\[ext_resource[^\]]*path="([^"]+)"')
-        for suffix in ("*.tres", "*.tscn"):
-            for path in sorted(self.root.rglob(suffix)):
-                if ".git" in path.parts:
+        for path in self._files(".tres") + self._files(".tscn"):
+            try:
+                text = path.read_text(encoding="utf-8", errors="strict")
+            except (OSError, UnicodeDecodeError) as exc:
+                self.fail("UNREADABLE", path, None, str(exc))
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                match = ext_re.search(line)
+                if not match:
                     continue
-                try:
-                    text = path.read_text(encoding="utf-8", errors="strict")
-                except (OSError, UnicodeDecodeError) as exc:
-                    self.fail("UNREADABLE", path, None, str(exc))
-                    continue
-                for lineno, line in enumerate(text.splitlines(), 1):
-                    match = ext_re.search(line)
-                    if not match:
-                        continue
-                    ref = match.group(1)
-                    if ref.startswith("uid://"):
-                        continue  # uid-only ref: no path to resolve
-                    if ref.startswith("res://"):
-                        target = self.resolve_res(ref)
-                    else:
-                        # Relative path: resolve against the containing
-                        # file's directory. Both conventions are valid
-                        # in Godot 4 (m32) -- never flag relative as broken.
-                        target = (path.parent / ref).resolve()
-                        # Keep the target inside the repo for the report.
-                        try:
-                            target.relative_to(self.root)
-                        except ValueError:
-                            pass
-                    if not target.exists():
-                        self.fail(
-                            "DANGLING_REF",
-                            path,
-                            lineno,
-                            f"ext_resource path {ref!r} does not exist",
-                        )
+                ref = match.group(1)
+                if ref.startswith("uid://"):
+                    continue  # uid-only ref: no path to resolve
+                if ref.startswith("res://"):
+                    target = self.resolve_res(ref)
+                else:
+                    # Relative path: resolve against the containing
+                    # file's directory. Both conventions are valid
+                    # in Godot 4 (m32) -- never flag relative as broken.
+                    target = (path.parent / ref).resolve()
+                    # Keep the target inside the repo for the report.
+                    try:
+                        target.relative_to(self.root)
+                    except ValueError:
+                        pass
+                if not target.exists():
+                    self.fail(
+                        "DANGLING_REF",
+                        path,
+                        lineno,
+                        f"ext_resource path {ref!r} does not exist",
+                    )
 
     def check_asset_manifest(self):
         manifest = self.root / "ASSET_MANIFEST.json"
@@ -371,8 +394,7 @@ class Verifier:
 
     def check_manifests(self):
         manifests = sorted(
-            p for p in self.root.rglob("*manifest*.json")
-            if ".git" not in p.parts
+            p for p in self._files(".json") if "manifest" in p.name
         )
         registry = self.root / "themes" / "registry.json"
         if registry.exists() and registry not in manifests:
@@ -414,7 +436,7 @@ class Verifier:
         ext_re = re.compile(r'\[ext_resource[^]]*path="([^"]+)" id="([^"]+)"\]')
         param_re = re.compile(r'shader_parameter/(\w+) = ExtResource\("([^"]+)"\)')
         name_re = re.compile(r"([\w./-]+\.gdshader)")
-        shaders = {p.resolve() for p in self.root.rglob("*.gdshader") if ".git" not in p.parts}
+        shaders = {p.resolve() for p in self._files(".gdshader")}
         referenced: dict = {s: [] for s in shaders}
 
         def resolve_against(base: Path, value: str):
@@ -422,9 +444,7 @@ class Verifier:
                 return self.resolve_res(value)
             return (base / value).resolve()
 
-        for path in sorted(self.root.rglob("*.tres")):
-            if ".git" in path.parts:
-                continue
+        for path in self._files(".tres"):
             try:
                 text = path.read_text(encoding="utf-8", errors="strict")
             except (OSError, UnicodeDecodeError):
@@ -448,10 +468,8 @@ class Verifier:
                               f"shader_parameter/{pname} points at missing file {ref!r}")
         # Scenes and scripts may reference shaders too
         # (modular_operative.tscn + .gd -> palette_swap).
-        for suffix in ("*.tscn", "*.gd"):
-            for path in sorted(self.root.rglob(suffix)):
-                if ".git" in path.parts:
-                    continue
+        for suffix in (".tscn", ".gd"):
+            for path in self._files(suffix):
                 try:
                     text = path.read_text(encoding="utf-8", errors="strict")
                 except (OSError, UnicodeDecodeError):
@@ -486,7 +504,9 @@ class Verifier:
     def check_gd_color_bytes(self):
         """M10 gate: Color(0x..) takes 0.0-1.0 floats, so byte values
         render blown-out HDR. 0-255 colors must use Color8()."""
-        for path in sorted(self.root.rglob("*.gd")):
+        # No .git filter here, matching the old rglob: this check never
+        # skipped .git (there are no .gd files under .git in practice).
+        for path in self._files(".gd", skip_git=False):
             try:
                 text = path.read_text(encoding="utf-8", errors="strict")
             except (OSError, UnicodeDecodeError):
