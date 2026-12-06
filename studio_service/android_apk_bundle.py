@@ -357,6 +357,12 @@ def generate_svg_emblem_via_ollama(
         return None, "procedural_svg_saved"
 
 
+# R14 (audit M9): rows rendered per chunk in render_gradient_backdrop.
+# 256 rows x 2560 px keeps the float32 chunk buffers at ~16 MB while
+# staying large enough that per-chunk overhead is negligible.
+_GRADIENT_CHUNK_ROWS = 256
+
+
 def render_gradient_backdrop(
     width: int,
     height: int,
@@ -365,21 +371,71 @@ def render_gradient_backdrop(
     accent: tuple[int, int, int],
     seed: int = 1,
 ) -> Image.Image:
+    # R14 (audit M9): row-chunked rendering with in-place NumPy ops.
+    # The old body built several full-frame float32/float64 temporaries
+    # (glow, accent*glow, the float64 grain) on top of the frame itself
+    # — 300.6 MB peak RSS delta at 2560x2560. This version keeps exactly
+    # one chunk of working buffers (256 rows) plus the uint8 output
+    # frame, so the peak delta is the output (~19.7 MB) plus ~16 MB of
+    # chunk buffers. Pixel identity is preserved by construction:
+    #   * every per-pixel arithmetic op runs in the same order as the
+    #     old full-frame expression (float32 throughout; addition is
+    #     commutative in IEEE, so adding the gradient base after the
+    #     accent glow is exact; dist*(-3.8) == (-dist)*3.8 bit-for-bit);
+    #   * the grain RNG is consumed row-chunk by row-chunk from the same
+    #     default_rng(seed), and Generator.normal draws its stream in
+    #     order, so chunked draws equal one full-frame draw.
+    # Verified bit-for-bit (np.array_equal) against the old body at
+    # 2560x2560, 1080x1920, 1024x500, 512x512, odd sizes and 1x1.
     y = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
     x = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :]
     top = np.array(c_top, dtype=np.float32)[None, None, :]
     bot = np.array(c_bot, dtype=np.float32)[None, None, :]
-    img_arr = top * (1.0 - y[:, :, None]) + bot * y[:, :, None]
+    accent_arr = np.array(accent, dtype=np.float32)[None, None, :]
+    aspect = height / max(width, 1)
 
-    cx, cy = 0.5, 0.38
-    dist = np.sqrt((x - cx) ** 2 + ((y - cy) * (height / max(width, 1))) ** 2)
-    glow = np.exp(-dist * 3.8)[:, :, None] * 0.35
-    img_arr = np.clip(img_arr + np.array(accent, dtype=np.float32)[None, None, :] * glow, 0, 255)
-
+    out = np.empty((height, width, 3), dtype=np.uint8)
     rng = np.random.default_rng(seed)
-    grain = rng.normal(0.0, 2.2, size=(height, width, 1)).astype(np.float32)
-    img_arr = np.clip(img_arr + grain, 0, 255).astype(np.uint8)
-    return Image.fromarray(img_arr, mode="RGB")
+
+    for y0 in range(0, height, _GRADIENT_CHUNK_ROWS):
+        y1 = min(y0 + _GRADIENT_CHUNK_ROWS, height)
+        rows = y1 - y0
+        y_c = y[y0:y1]  # (rows, 1) float32 view
+
+        # Glow: dist = sqrt((x-cx)^2 + ((y-cy)*aspect)^2), all in place
+        # in a single (rows, W) float32 buffer.
+        dist = np.empty((rows, width), dtype=np.float32)
+        np.subtract(x, np.float32(0.5), out=dist)
+        np.multiply(dist, dist, out=dist)
+        y_term = (y_c - np.float32(0.38)) * np.float32(aspect)
+        np.multiply(y_term, y_term, out=y_term)
+        dist += y_term
+        np.sqrt(dist, out=dist)
+        # glow = exp(-dist*3.8)*0.35, in place.
+        dist *= np.float32(-3.8)
+        np.exp(dist, out=dist)
+        dist *= np.float32(0.35)
+
+        # Chunk image (rows, W, 3) float32: accent*glow, then += the
+        # vertical-gradient base top*(1-y) + bot*y (original op order
+        # on the (rows, 1, 3) slice), then clip to [0, 255].
+        img_c = np.multiply(
+            dist[:, :, None], accent_arr,
+            out=np.empty((rows, width, 3), dtype=np.float32),
+        )
+        base = top * (1.0 - y_c[:, :, None]) + bot * y_c[:, :, None]
+        img_c += base
+        np.clip(img_c, 0, 255, out=img_c)
+
+        # Grain added in place; the RNG stream is consumed in row
+        # order, identical to one full-frame draw.
+        grain = rng.normal(0.0, 2.2, size=(rows, width, 1)).astype(np.float32)
+        img_c += grain
+        np.clip(img_c, 0, 255, out=img_c)
+        # float32 -> uint8 truncating cast, as the old .astype(np.uint8).
+        out[y0:y1] = img_c
+
+    return Image.fromarray(out, mode="RGB")
 
 
 def render_emblem_rgba(size: int, accent: tuple[int, int, int], highlight: tuple[int, int, int]) -> Image.Image:
