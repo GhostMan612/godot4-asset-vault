@@ -16,17 +16,28 @@ for services that cannot spawn a stdio process. It is a single-shot
 request/response POST (m24): one JSON-RPC message in, one JSON-RPC
 message out — not MCP streamable HTTP (no SSE, no session), so a
 spec-compliant streamable-HTTP client will not interoperate with it.
-Request bodies are capped at 1 MiB (m22), like the REST API.
+Request bodies are capped at 1 MiB (m22), like the REST API. The
+endpoint is authenticated (R7): ``VAULT_API_KEY`` via ``X-Vault-API-Key``
+or ``Authorization: Bearer``, ``/health`` open; with no key configured
+a random per-session token is minted at startup, printed once to
+stderr and written to a 0600 file under ``generated_bundles/``.
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
+import secrets
+from pathlib import Path
 import sys
+import urllib.parse
 
 from audio_studio_tools import TOOLS, call_tool
+
+ROOT = Path(__file__).resolve().parent.parent
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "godot4-asset-vault-forge"
@@ -38,6 +49,49 @@ SERVER_VERSION = "2.0.0"
 # Content-Length. Both caps are 1 MiB, matching the REST API (P32).
 MAX_STDIO_LINE_BYTES = 1024 * 1024
 MAX_HTTP_BODY_BYTES = 1024 * 1024
+
+# R7 (M3): a trickling client used to hold a ThreadingHTTPServer
+# thread indefinitely — no socket timeout at all. Every accepted
+# connection gets this per-operation timeout, so an idle peer is
+# dropped instead of parking a thread forever.
+SOCKET_TIMEOUT_SECONDS = 30.0
+
+# R7 (Track 12 amendment): per-session token file. The amendment
+# leaves the location open; the vault-owned generated_bundles/ dir
+# (gitignored) is the choice — the token lives next to the bundles
+# the endpoint produces, never in the repo tree proper.
+SESSION_TOKEN_FILE = ROOT / "generated_bundles" / ".mcp_http_token"
+
+
+def _resolve_http_api_key() -> tuple[str, Path | None, bool]:
+    """Resolve the ``--http`` auth key (R7, Track 12 amendment).
+
+    ``VAULT_API_KEY`` wins when set. Otherwise mint a random
+    per-session token, print it once to stderr, and write it to a
+    0600 file (``SESSION_TOKEN_FILE``) so a local client can read it
+    without scraping stderr. ``--http`` is never unauthenticated by
+    default. Returns ``(key, token_file_or_None, is_session_token)``;
+    ``token_file`` is None when the configured key is used or the
+    file write failed (the token is still printed to stderr then).
+    """
+    configured = os.environ.get("VAULT_API_KEY", "")
+    if configured:
+        return configured, None, False
+    token = secrets.token_urlsafe(32)
+    sys.stderr.write(
+        "Vault Forge MCP --http session token (no VAULT_API_KEY set): "
+        f"{token}\n"
+    )
+    try:
+        SESSION_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SESSION_TOKEN_FILE.write_text(token + "\n", encoding="utf-8")
+        os.chmod(SESSION_TOKEN_FILE, 0o600)
+    except OSError as exc:
+        sys.stderr.write(
+            f"WARNING: could not write session token file {SESSION_TOKEN_FILE}: {exc}\n"
+        )
+        return token, None, True
+    return token, SESSION_TOKEN_FILE, True
 
 
 def _tool_listings() -> list[dict]:
@@ -124,7 +178,49 @@ def handle_message(message: object) -> dict | None:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
 
+class ForgeHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with a per-connection socket timeout (R7).
+
+    ``get_request`` stamps every accepted socket with
+    ``SOCKET_TIMEOUT_SECONDS`` so a trickling/idle peer is dropped
+    instead of holding a server thread indefinitely (M3 secondary).
+    """
+
+    def get_request(self):  # type: ignore[override]
+        sock, addr = super().get_request()
+        sock.settimeout(SOCKET_TIMEOUT_SECONDS)
+        return sock, addr
+
+
 class ForgeHTTPHandler(BaseHTTPRequestHandler):
+    # Set by main(): the effective --http key (configured VAULT_API_KEY
+    # or the minted per-session token). "" = no auth (only reachable
+    # when main() is bypassed, e.g. in tests).
+    api_key: str = ""
+
+    def _require_auth(self) -> bool:
+        """Opt-in API key (R7, M3): same shape as the REST API
+        (M21/R4) — ``X-Vault-API-Key: <key>`` or
+        ``Authorization: Bearer <key>``; ``/health`` stays open for
+        liveness probes. Compared with ``hmac.compare_digest``.
+        Returns True when the request may proceed."""
+        if not self.api_key:
+            return True
+        if urllib.parse.urlparse(self.path).path.rstrip("/") in ("/health", ""):
+            return True
+        header = (self.headers.get("X-Vault-API-Key") or "").strip()
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            auth = auth[7:].strip()
+        if hmac.compare_digest(
+            header.encode("utf-8"), self.api_key.encode("utf-8")
+        ) or hmac.compare_digest(
+            auth.encode("utf-8"), self.api_key.encode("utf-8")
+        ):
+            return True
+        self._json(401, {"error": "unauthorized"})
+        return False
+
     def _json(self, code: int, payload: dict) -> None:
         raw = json.dumps(payload, indent=2).encode("utf-8")
         self.send_response(code)
@@ -134,6 +230,8 @@ class ForgeHTTPHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self) -> None:
+        if not self._require_auth():
+            return
         if self.path.rstrip("/") in ("/health", ""):
             self._json(200, {"status": "ok", "server": SERVER_NAME, "version": SERVER_VERSION})
         elif self.path.rstrip("/") == "/tools":
@@ -142,6 +240,8 @@ class ForgeHTTPHandler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not_found"})
 
     def do_POST(self) -> None:
+        if not self._require_auth():
+            return
         if self.path.rstrip("/") != "/mcp":
             self._json(404, {"error": "not_found"})
             return
@@ -349,7 +449,23 @@ def main() -> int:
         return self_test()
 
     if args.http:
-        server = ThreadingHTTPServer((args.host, args.port), ForgeHTTPHandler)
+        # R7 (M3, Track 12 amendment): --http is never unauthenticated
+        # by default — VAULT_API_KEY when set, else a minted
+        # per-session token (printed once to stderr, 0600 file).
+        api_key, _token_file, _is_session = _resolve_http_api_key()
+        if args.host not in ("127.0.0.1", "localhost", "::1") and not os.environ.get("VAULT_API_KEY"):
+            # Binding a LAN/wildcard address with no configured key
+            # (M21 shape): warn — the endpoint is guarded only by
+            # the ephemeral per-session token, not a configured key.
+            print(
+                "WARNING: binding a non-localhost address with no VAULT_API_KEY "
+                "set — the MCP --http endpoint is guarded only by the "
+                "per-session token printed above. Set VAULT_API_KEY or bind "
+                "127.0.0.1.",
+                file=sys.stderr,
+            )
+        ForgeHTTPHandler.api_key = api_key
+        server = ForgeHTTPServer((args.host, args.port), ForgeHTTPHandler)
         sys.stderr.write(f"Vault Forge MCP HTTP endpoint on http://{args.host}:{args.port}/mcp\n")
         try:
             server.serve_forever()
