@@ -56,3 +56,35 @@ This branch creates `docs/handbooks/README.md` fresh (main has no
 `docs/handbooks/` yet). Other unmerged handbook branches do the same, so the
 READMEs will conflict at merge time in any order — pre-existing pattern,
 merge-time resolution is Glenn's call.
+
+## v1.1 (6 Dec 2026) — Patched
+
+- **File:** `typescript_mcp_servers_zod_schemas_complete_masterbook_v1_1.pdf` (1,294,582 bytes, 12 pp A4)
+- **Notes:** `~/workspace/research_notes/typescript-mcp-servers-zod-schemas-master-handbook-notes.md` (v1.1 delta section)
+
+Exactly 4 content change sites; everything else byte-identical.
+
+- **C6 FIXED** — the pin `@^2.4.0` is now printed and CVE-2026-111770 is
+  named in-book; 2.4.0 verified still latest live 6 Dec 2026.
+- **C1 FIXED** — Pack 3's Origin check is now an exact URL hostname parse
+  with an exact-set Host check, and localhost is accepted.
+- **C7 FIXED** — the example header is now env-overridable, defaulting to
+  `X-Vault-API-Key` — the vault's real header.
+- **C2 PARTIALLY FIXED, with NEW N1** — the `toNodeHandler` import is now
+  present, but from the **WRONG package**: the book prints
+  `@modelcontextprotocol/server`, and every source says
+  `@modelcontextprotocol/node`. **Never paste the v1.1 import line.** The
+  install line must add `@modelcontextprotocol/node` (D12).
+- **C3/C4/C5/C8/C9 STILL WRONG** — the `ping` raw-shape inputSchema, the
+  Pack 9 undefined-variable tests, the IPv6 middleware bug, the "35×"
+  Zod-4.5 pin, and the undescribed 2026-07-28 wire changes all stand as
+  filed in v1.0.
+
+The v1.1 Pack 3 snippet is the direct fix shape for the vault's unauthenticated
+8790 endpoint — **with the N1 import correction applied, not pasted from the
+book**.
+
+Decisions D11–D14 (new): D11 adopt the v1.1 Pack 3 middleware shape for 8790
+with the N1 correction; D12 install `@modelcontextprotocol/node` alongside the
+server package; D13 keep the CVE pin ≥2.4.0 and re-check it at build time;
+D14 delta track, not a full re-audit.
