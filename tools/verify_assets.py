@@ -20,7 +20,13 @@ What this verifier actually checks (all paths repo-relative unless noted):
   ``vendor/`` is only required to parse: it ships as-is (e.g. the
   cc0_topdown superpowers packs are stereo) and the vault does not
   re-encode it, so enforcing the vault's mono rule there would be a false
-  failure, not a real finding.
+  failure, not a real finding. Vault-owned 16-bit WAVs additionally get
+  content QA (R27/m18): silence (peak == 0, ``WAV_SILENT``), clipping
+  (more than 1% of samples at ±32767, ``WAV_CLIPPED``), DC offset
+  (``|mean|`` above 2% of full scale, ``WAV_DC_OFFSET``), and integrated
+  loudness outside [-36, -6] LUFS (``WAV_LUFS``, BS.1770-4 via
+  ``studio_service/loudness.py``). Vendored audio is exempt from content
+  QA too (see the ``WAV_*`` threshold constants).
 - ``.tres`` / ``.tscn`` ``ext_resource`` paths: every ``path="..."`` must
   resolve to a real file. ``res://`` paths resolve against the repo root
   (the vault is one Godot project; vendored sub-projects' ``res://`` paths
@@ -95,6 +101,11 @@ import sys
 import wave
 from pathlib import Path
 
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from studio_service.loudness import integrated_loudness  # noqa: E402
+
 # Packs the vault owns. Vendor audio is third-party as-shipped (see
 # module docstring): it is checked for parseability only, not for the
 # vault's mono 16-bit 44.1 kHz rule.
@@ -107,6 +118,24 @@ PACK_ROOTS = (
     "vendor",
 )
 VENDOR_ROOT = "vendor"
+
+# Content-QA thresholds for vault-owned 16-bit WAVs (R27/m18).
+# Measured against the 16 vault-owned WAVs on main; every existing file
+# passes with headroom (worst case noted per threshold). Vendored WAVs
+# are exempt from content QA, same as the format rule: they ship as-is,
+# and the measured vendor files include DC offsets up to 13% of full
+# scale, so enforcing the vault's content rules there would be a false
+# failure, not a real finding.
+WAV_CLIP_FRACTION_MAX = 0.01  # >1% of samples at +/-32767 -> WAV_CLIPPED
+# Worst existing vault WAV: 0.00502 (tacplanshooter/audio/sfx/
+# sfx_breach_charge.wav).
+WAV_DC_OFFSET_MAX = 0.02  # |mean| > 2% of full scale -> WAV_DC_OFFSET
+# Worst existing vault WAV: 0.00805 (same file).
+WAV_LUFS_MIN = -36.0  # integrated LUFS outside [-36, -6] -> WAV_LUFS
+WAV_LUFS_MAX = -6.0
+# Existing vault WAVs measure -23.98 .. -11.49 LUFS (BS.1770-4 via
+# studio_service/loudness.py); the band brackets them with >=5 LU
+# of margin on both sides. The packer targets -16 LUFS (R25).
 
 ASSET_SUFFIXES = {
     ".png", ".jpg", ".jpeg", ".gif", ".wav", ".mp3", ".ogg",
@@ -232,6 +261,76 @@ class Verifier:
                     f"expected mono 16-bit 44.1 kHz, got "
                     f"{channels} channel(s), {sampwidth * 8}-bit, {framerate} Hz",
                 )
+            if sampwidth == 2:
+                # Content QA (R27/m18) runs on any 16-bit vault WAV,
+                # even one that already failed WAV_FORMAT above: a
+                # stereo or 48 kHz file can still be silent or clipped.
+                # Other widths cannot be decoded as int16 here and are
+                # already WAV_FORMAT failures, so they are skipped.
+                self._check_wav_content(path, channels, framerate)
+
+    def _check_wav_content(self, path: Path, channels: int, framerate: int):
+        """R27/m18 content QA for one vault-owned 16-bit WAV.
+
+        Silence, clipping, and DC offset are NumPy checks on the raw
+        int16 samples; loudness is the shared BS.1770-4 integrated
+        measurement from ``studio_service/loudness.py`` (not a
+        reimplementation). Each failure carries its own code so the
+        gate report names the defect: WAV_SILENT, WAV_CLIPPED,
+        WAV_DC_OFFSET, WAV_LUFS. Thresholds are the module-level
+        ``WAV_*`` constants, documented there.
+        """
+        try:
+            with wave.open(str(path), "rb") as w:
+                frames = w.readframes(w.getnframes())
+        except (wave.Error, EOFError, OSError) as exc:
+            # wav_info() parsed this file moments ago, so this should
+            # not happen; report it rather than silently skipping QA.
+            self.fail("BAD_WAV", path, None, f"unreadable WAV: {exc}")
+            return
+        raw = np.frombuffer(frames, dtype="<i2")
+        if raw.size == 0:
+            self.fail("WAV_SILENT", path, None,
+                      "zero frames: digital silence")
+            return
+        # int32 first: abs(-32768) overflows int16.
+        magnitude = np.abs(raw.astype(np.int32))
+        peak = int(np.max(magnitude))
+        if peak == 0:
+            self.fail("WAV_SILENT", path, None,
+                      "digital silence (peak == 0)")
+            return  # no loudness to measure on silence (-inf LUFS)
+        clip_fraction = float(np.mean(magnitude == 32767))
+        if clip_fraction > WAV_CLIP_FRACTION_MAX:
+            self.fail(
+                "WAV_CLIPPED",
+                path,
+                None,
+                f"{clip_fraction:.2%} of samples at +/-32767 "
+                f"(max {WAV_CLIP_FRACTION_MAX:.0%})",
+            )
+        if channels > 1:
+            mono = raw.reshape(-1, channels).mean(axis=1)
+        else:
+            mono = raw.astype(np.float64)
+        dc_fraction = abs(float(np.mean(mono))) / 32768.0
+        if dc_fraction > WAV_DC_OFFSET_MAX:
+            self.fail(
+                "WAV_DC_OFFSET",
+                path,
+                None,
+                f"DC offset {dc_fraction:.2%} of full scale "
+                f"(max {WAV_DC_OFFSET_MAX:.0%})",
+            )
+        lufs = integrated_loudness(mono / 32768.0, framerate)
+        if lufs < WAV_LUFS_MIN or lufs > WAV_LUFS_MAX:
+            self.fail(
+                "WAV_LUFS",
+                path,
+                None,
+                f"integrated loudness {lufs:.1f} LUFS outside "
+                f"[{WAV_LUFS_MIN:.0f}, {WAV_LUFS_MAX:.0f}] LUFS",
+            )
 
     def check_resources(self):
         import re
@@ -572,7 +671,8 @@ class Verifier:
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Verify godot4-asset-vault assets: manifests/hashes, "
-        "PNG dims, WAV format, .tres/.tscn ext_resource paths."
+        "PNG dims, WAV format + content QA (silence/clipping/DC/LUFS), "
+        ".tres/.tscn ext_resource paths."
     )
     ap.add_argument(
         "--root", default=str(Path(__file__).resolve().parent.parent),
