@@ -57,6 +57,7 @@ from studio_service.loudness import integrated_loudness
 from studio_service.path_sandbox import (
     MAX_INPUT_WAV_BYTES,  # noqa: F401  (re-exported: the R19 ingest cap)
     MAX_INPUT_WAV_SECONDS,  # noqa: F401  (re-exported: the R19 ingest cap)
+    atomic_write_text,
     check_wav_input_duration,
     check_wav_input_size,
     clamp_dimension,
@@ -312,7 +313,9 @@ def generate_cue_sheet(arguments: dict) -> dict:
         ROOT,
     )
     sheet_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet_path.write_text(json.dumps(sheet, indent=2) + "\n", encoding="utf-8")
+    # R21 (m15 slice 2): the cue sheet is a JSON deliverable — write it
+    # atomically so an interrupted generate leaves the previous sheet intact.
+    atomic_write_text(sheet_path, json.dumps(sheet, indent=2) + "\n")
     return {
         "status": "ok",
         "llm_used": llm_used,

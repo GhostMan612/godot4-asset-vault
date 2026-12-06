@@ -31,6 +31,7 @@ from studio_service.image_utils import db_to_linear, linear_to_db, write_wav_mon
 from studio_service.path_sandbox import (
     MAX_INPUT_WAV_BYTES,  # noqa: F401  (re-exported: the R19 ingest cap)
     MAX_INPUT_WAV_SECONDS,  # noqa: F401  (re-exported: the R19 ingest cap)
+    atomic_write_text,
     check_wav_input_duration,
     check_wav_input_size,
     escape_gdscript_string,
@@ -116,7 +117,9 @@ def write_bus_layout(path: Path, buses: list[dict]) -> None:
             f"bus/{idx}/volume_db = {float(bus.get('volume_db', 0.0))}",
             f'bus/{idx}/send = &"{send}"',
         ]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # R21 (m15 slice 2): the layout is a text deliverable — write it
+    # atomically so an interrupted pack leaves the previous layout intact.
+    atomic_write_text(path, "\n".join(lines) + "\n")
 
 
 def write_cue_registry(path: Path, pack: str, out_rel: str, cues: list[dict]) -> None:
@@ -158,7 +161,9 @@ def write_cue_registry(path: Path, pack: str, out_rel: str, cues: list[dict]) ->
         "\t\treturn null\n"
         "\treturn load(path) as AudioStream\n"
     )
-    path.write_text(source, encoding="utf-8")
+    # R21 (m15 slice 2): the registry is a text deliverable — write it
+    # atomically so an interrupted pack leaves the previous registry intact.
+    atomic_write_text(path, source)
 
 
 def update_license_section(records: list[dict]) -> None:
@@ -191,7 +196,9 @@ def update_license_section(records: list[dict]) -> None:
         )
     else:
         existing = existing.rstrip() + "\n\n" + block
-    LICENSES_MD_PATH.write_text(existing, encoding="utf-8")
+    # R21 (m15 slice 2): the license file is a text deliverable — write
+    # it atomically so an interrupted pack leaves the previous file intact.
+    atomic_write_text(LICENSES_MD_PATH, existing)
 
 
 def main() -> int:
@@ -285,7 +292,10 @@ def main() -> int:
         "cues": records,
     }
     manifest_path = out_dir / "audio_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # R21 (m15 slice 2): the manifest is the pack's JSON deliverable —
+    # write it atomically so an interrupted pack leaves the previous
+    # manifest intact.
+    atomic_write_text(manifest_path, json.dumps(manifest, indent=2) + "\n")
     update_license_section(records)
     print(f"UPDATED: {manifest_path} ({len(records)} cues)")
     return 0

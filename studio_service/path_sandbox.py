@@ -47,6 +47,10 @@ existing ``forge_backgrounds`` shape of ``min(MAX, max(MIN, value))``):
 - Image-API URLs: only ``http``/``https`` with a host. ``file://`` and
   every other scheme are rejected (m25). No host allowlist: a local
   OpenAI-compatible server (including localhost) is a legitimate endpoint.
+- Atomic deliverables (m15 slice 2 / R21): ``atomic_write_text`` /
+  ``atomic_write_bytes`` write to ``<stem>.tmp<suffix>`` next to the
+  target and ``os.replace`` into place only after the full payload is
+  written, so an interrupted write leaves the previous file intact.
 
 Import rules: this module is stdlib-only, so both ``studio_service/`` and
 ``tools/`` can import it without circular imports. ``tools/`` scripts must
@@ -138,6 +142,66 @@ def check_wav_input_duration(nframes: int, rate: int, path: str | Path) -> None:
             f"refusing WAV {path}: {duration:.1f}s exceeds the "
             f"MAX_INPUT_WAV_SECONDS cap of {MAX_INPUT_WAV_SECONDS:.0f}s"
         )
+
+
+# --- Atomic JSON/text deliverables (m15 slice 2 / R21) ---
+# Same shape as R20's write_wav_mono: the payload goes to
+# ``<stem>.tmp<suffix>`` in the same directory and is moved into place
+# with ``os.replace`` only after it is fully written, so a kill/timeout
+# mid-write leaves no partial file at the target path and a previous
+# file there stays intact. A failed write unlinks the temp file.
+# The temp lives next to the target (same filesystem) so the replace is
+# a rename, not a copy; parent directories are created as needed.
+def _atomic_tmp_path(path: Path) -> Path:
+    return path.with_suffix(".tmp" + path.suffix)
+
+
+def atomic_write_text(path: str | Path, text: str, encoding: str = "utf-8") -> Path:
+    """Atomically write ``text`` to ``path`` (R21).
+
+    Returns the resolved target path. On any failure the target is
+    never touched (a previous file there stays byte-identical) and the
+    temp file is unlinked.
+    """
+    target = Path(path)
+    tmp_path = _atomic_tmp_path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        tmp_path.write_text(text, encoding=encoding)
+        os.replace(tmp_path, target)
+    except BaseException:
+        # Best-effort temp cleanup; the target path is never touched
+        # on failure, so a previous file there stays intact.
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def atomic_write_bytes(path: str | Path, data: bytes) -> Path:
+    """Atomically write ``data`` to ``path`` (R21).
+
+    Same contract as :func:`atomic_write_text`: temp file + ``os.replace``
+    only after the full payload is written; on failure the target is
+    untouched and the temp file is unlinked. Returns the target path.
+    """
+    target = Path(path)
+    tmp_path = _atomic_tmp_path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        tmp_path.write_bytes(data)
+        os.replace(tmp_path, target)
+    except BaseException:
+        # Best-effort temp cleanup; the target path is never touched
+        # on failure, so a previous file there stays intact.
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return target
 
 _CUE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f]")

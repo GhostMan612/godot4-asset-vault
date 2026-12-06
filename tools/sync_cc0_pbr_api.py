@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from studio_service.image_utils import slugify
+from studio_service.path_sandbox import atomic_write_bytes, atomic_write_text
 
 VENDOR_DIR = ROOT / "vendor"
 PBR_DIR = VENDOR_DIR / "pbr_materials"
@@ -69,7 +70,9 @@ def write_safe_file(base_dir: Path, filename: str, data: bytes) -> Path:
     base_resolved = base_dir.resolve()
     if not target.is_relative_to(base_resolved):
         raise ValueError(f"Blocked unsafe output path: {filename}")
-    target.write_bytes(data)
+    # R21 (m15 slice 2): the fetched payload is a deliverable — write it
+    # atomically so an interrupted download leaves the previous file intact.
+    atomic_write_bytes(target, data)
     return target
 
 
@@ -302,7 +305,10 @@ def update_manifest_and_licenses(records: list[dict]) -> None:
         "license": "CC0-1.0",
         "materials": sorted(records, key=lambda r: r["id"]),
     }
-    PBR_MANIFEST_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    # R21 (m15 slice 2): the PBR manifest and the licenses section are
+    # JSON/text deliverables — write them atomically so an interrupted
+    # sync leaves the previous files intact.
+    atomic_write_text(PBR_MANIFEST_PATH, json.dumps(payload, indent=2) + "\n")
 
     section_lines = [
         PBR_SECTION_START,
@@ -330,7 +336,7 @@ def update_manifest_and_licenses(records: list[dict]) -> None:
         )
     else:
         updated = existing.rstrip() + "\n\n" + section_block
-    LICENSES_MD_PATH.write_text(updated, encoding="utf-8")
+    atomic_write_text(LICENSES_MD_PATH, updated)
 
 
 def parse_args() -> argparse.Namespace:
