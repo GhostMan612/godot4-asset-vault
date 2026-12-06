@@ -42,7 +42,8 @@ PACKAGE_ID = "com.r24.pack"
 
 # Disk-manifest key set: the exact shape forge_full_package wrote before
 # R24 (no pagination fields, no manifest_path — those live only in the
-# returned response).
+# returned response). W1 adds version / git_sha / license (W1a) plus the
+# sha256sums_path / version_txt_path release-artifact paths.
 EXPECTED_DISK_KEYS = {
     "app_name",
     "artifact_count",
@@ -55,17 +56,22 @@ EXPECTED_DISK_KEYS = {
     "forge",
     "generated_at",
     "genre",
+    "git_sha",
+    "license",
     "output_dir",
     "package_id",
     "palette",
     "plan_source",
     "play_store",
     "seed",
+    "sha256sums_path",
     "splash",
     "sprite_count",
     "sprites",
     "status",
     "ui_count",
+    "version",
+    "version_txt_path",
     "zip_path",
     "zip_sha256",
     "zip_size_mb",

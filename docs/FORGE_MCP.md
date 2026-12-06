@@ -129,12 +129,16 @@ Result highlights:
 ```json
 {
   "status": "ok",
+  "version": "0.1.0",
+  "license": "MIT AND CC0-1.0",
   "play_store": { "play_store_compliant": false, "file_count": 48 },
   "sprite_count": 3,
   "audio_engines": ["numpy_lufs_synth"],
   "artifact_count": 90,
   "zip_path": "generated_bundles/sovereign_archive_forge_pack.zip",
-  "zip_sha256": "..."
+  "zip_sha256": "...",
+  "sha256sums_path": "generated_bundles/sovereign_archive_forge_pack/SHA256SUMS.txt",
+  "version_txt_path": "generated_bundles/sovereign_archive_forge_pack/VERSION.txt"
 }
 ```
 
@@ -155,6 +159,8 @@ Output layout (`generated_bundles/<slug>_forge_pack/`):
 
 ```
 forge_manifest.json        # full artifact list + hashes + provenance
+SHA256SUMS.txt             # standard two-column checksums (sha256sum -c), incl. the ZIP
+VERSION.txt                # vault version (pyproject) + HEAD SHA
 sprites/<name>/            # raw/, sprites/ (+ frames/), resources/*.tres
 backgrounds/               # phone/tablet/feature images + manifest
 splash/                    # splash screens, mask, icon, social preview
