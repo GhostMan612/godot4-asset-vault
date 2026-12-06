@@ -29,6 +29,10 @@ if str(ROOT) not in sys.path:
 # stdlib-only, so this standalone tool can import it once ROOT is on sys.path.
 from studio_service.image_utils import db_to_linear, linear_to_db, write_wav_mono
 from studio_service.path_sandbox import (
+    MAX_INPUT_WAV_BYTES,  # noqa: F401  (re-exported: the R19 ingest cap)
+    MAX_INPUT_WAV_SECONDS,  # noqa: F401  (re-exported: the R19 ingest cap)
+    check_wav_input_duration,
+    check_wav_input_size,
     escape_gdscript_string,
     join_under,
     sandboxed_path,
@@ -42,11 +46,16 @@ AUDIO_SECTION_END = "<!-- AUDIO_END -->"
 
 
 def load_wav(path: Path) -> tuple[np.ndarray, int, int]:
+    # R19 (m16): same caps as tools/audio_studio_tools.py:_read_wav —
+    # size before wave.open, duration from the header before readframes,
+    # so an over-cap file is refused before any NumPy allocation.
+    check_wav_input_size(path)
     with wave.open(str(path), "rb") as wf:
         if wf.getsampwidth() != 2:
             raise ValueError(f"Only 16-bit PCM WAV supported: {path}")
         rate = wf.getframerate()
         channels = wf.getnchannels()
+        check_wav_input_duration(wf.getnframes(), rate, path)
         raw = wf.readframes(wf.getnframes())
     pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
     if channels > 1:

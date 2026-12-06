@@ -55,6 +55,10 @@ OLLAMA_HOST = _ollama_base_url()
 from studio_service.image_utils import db_to_linear, linear_to_db, write_wav_mono
 from studio_service.loudness import integrated_loudness
 from studio_service.path_sandbox import (
+    MAX_INPUT_WAV_BYTES,  # noqa: F401  (re-exported: the R19 ingest cap)
+    MAX_INPUT_WAV_SECONDS,  # noqa: F401  (re-exported: the R19 ingest cap)
+    check_wav_input_duration,
+    check_wav_input_size,
     clamp_dimension,
     clamp_sfx_duration,
     sandboxed_path,
@@ -65,10 +69,17 @@ from studio_service.path_sandbox import (
 # Helpers
 
 def _read_wav(path: Path) -> tuple[np.ndarray, int, int]:
+    # R19 (m16): refuse over-cap input BEFORE any NumPy allocation.
+    # The size check runs on the bare path (before wave.open); the
+    # duration check runs on the header's frames/rate (before
+    # readframes), so a forged header claiming hours of audio is
+    # refused without allocating for it.
+    check_wav_input_size(path)
     with wave.open(str(path), "rb") as wf:
         if wf.getsampwidth() != 2:
             raise ValueError("Only 16-bit PCM WAV is supported")
         rate, channels = wf.getframerate(), wf.getnchannels()
+        check_wav_input_duration(wf.getnframes(), rate, path)
         data = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
     return (data.reshape(-1, channels) if channels > 1 else data), rate, channels
 
