@@ -1,0 +1,288 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-06T15:39:37Z",
+  "suite_name": "benchmark-harness",
+  "machine": "htch-runtime (x86_64, Linux 7.0.0-44-generic)",
+  "git_sha": "bbb738fc28ecf57fa54e68ab1d3e28801550ab70",
+  "cold_start_ms": 382.9,
+  "peak_rss_mb": 39.535,
+  "status": "pass",
+  "measurements": {
+    "integrated_loudness_8s": {
+      "reps": 3,
+      "samples_s": [
+        0.3829,
+        0.3123,
+        0.4635
+      ],
+      "median_s": 0.3829,
+      "mean_s": 0.3863,
+      "min_s": 0.3123,
+      "max_s": 0.4635,
+      "peak_tracemalloc_mb": 5.384,
+      "peak_rss_mb": 0.102,
+      "top_allocations": [
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/benchmark.py:163",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/loudness.py:160",
+          "size_mb": 0.0,
+          "count": 1
+        }
+      ]
+    },
+    "render_gradient_backdrop_1080x1920": {
+      "reps": 3,
+      "samples_s": [
+        0.1525,
+        0.1873,
+        0.1706
+      ],
+      "median_s": 0.1706,
+      "mean_s": 0.1702,
+      "min_s": 0.1525,
+      "max_s": 0.1873,
+      "peak_tracemalloc_mb": 94.936,
+      "peak_rss_mb": 0.0,
+      "top_allocations": [
+        {
+          "traceback": "/usr/lib/python3/dist-packages/numpy/core/fromnumeric.py:59",
+          "size_mb": 0.0,
+          "count": 2
+        },
+        {
+          "traceback": "/usr/lib/python3/dist-packages/numpy/core/_ufunc_config.py:436",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/usr/lib/python3/dist-packages/numpy/core/_ufunc_config.py:431",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/benchmark.py:163",
+          "size_mb": 0.0,
+          "count": 2
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/android_apk_bundle.py:370",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/usr/lib/python3/dist-packages/PIL/Image.py:393",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/android_apk_bundle.py:372",
+          "size_mb": 0.0,
+          "count": 2
+        },
+        {
+          "traceback": "/usr/lib/python3/dist-packages/numpy/core/_ufunc_config.py:122",
+          "size_mb": 0.0,
+          "count": 1
+        }
+      ]
+    },
+    "png_save_level6": {
+      "reps": 3,
+      "samples_s": [
+        1.3146,
+        1.2796,
+        1.3413
+      ],
+      "median_s": 1.3146,
+      "mean_s": 1.3118,
+      "min_s": 1.2796,
+      "max_s": 1.3413,
+      "peak_tracemalloc_mb": 2.517,
+      "peak_rss_mb": 0.0,
+      "top_allocations": [
+        {
+          "traceback": "/usr/lib/python3/dist-packages/PIL/Image.py:416",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/benchmark.py:163",
+          "size_mb": 0.0,
+          "count": 1
+        }
+      ]
+    },
+    "png_save_level3": {
+      "reps": 3,
+      "samples_s": [
+        0.3359,
+        0.3421,
+        0.3353
+      ],
+      "median_s": 0.3359,
+      "mean_s": 0.3378,
+      "min_s": 0.3353,
+      "max_s": 0.3421,
+      "peak_tracemalloc_mb": 2.517,
+      "peak_rss_mb": 0.0,
+      "top_allocations": [
+        {
+          "traceback": "/usr/lib/python3/dist-packages/PIL/Image.py:416",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/benchmark.py:163",
+          "size_mb": 0.0,
+          "count": 1
+        }
+      ]
+    },
+    "forge_status_refused_peers": {
+      "reps": 3,
+      "samples_s": [
+        0.033,
+        0.0012,
+        0.0011
+      ],
+      "median_s": 0.0012,
+      "mean_s": 0.0118,
+      "min_s": 0.0011,
+      "max_s": 0.033,
+      "peak_tracemalloc_mb": 0.011,
+      "peak_rss_mb": 0.0,
+      "top_allocations": [
+        {
+          "traceback": "/usr/lib/python3.12/http/client.py:1376",
+          "size_mb": 0.0,
+          "count": 4
+        },
+        {
+          "traceback": "/usr/lib/python3.12/urllib/request.py:509",
+          "size_mb": 0.0,
+          "count": 7
+        },
+        {
+          "traceback": "/usr/lib/python3.12/dataclasses.py:1286",
+          "size_mb": 0.0,
+          "count": 2
+        },
+        {
+          "traceback": "/usr/lib/python3.12/urllib/request.py:532",
+          "size_mb": 0.0,
+          "count": 7
+        },
+        {
+          "traceback": "/usr/lib/python3/dist-packages/_distutils_hack/__init__.py:95",
+          "size_mb": 0.0,
+          "count": 4
+        },
+        {
+          "traceback": "/usr/lib/python3.12/urllib/request.py:1316",
+          "size_mb": 0.0,
+          "count": 2
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/benchmark.py:163",
+          "size_mb": 0.0,
+          "count": 2
+        },
+        {
+          "traceback": "<frozen importlib._bootstrap>:488",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/usr/lib/python3.12/urllib/request.py:1373",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/usr/lib/python3.12/urllib/error.py:27",
+          "size_mb": 0.0,
+          "count": 1
+        }
+      ]
+    },
+    "forge_full_package_procedural": {
+      "reps": 1,
+      "samples_s": [
+        21.2881
+      ],
+      "median_s": 21.2881,
+      "mean_s": 21.2881,
+      "min_s": 21.2881,
+      "max_s": 21.2881,
+      "peak_tracemalloc_mb": null,
+      "peak_rss_mb": 39.535,
+      "top_allocations": []
+    },
+    "verify_assets": {
+      "reps": 2,
+      "samples_s": [
+        1.1335,
+        0.5382
+      ],
+      "median_s": 0.8359,
+      "mean_s": 0.8359,
+      "min_s": 0.5382,
+      "max_s": 1.1335,
+      "peak_tracemalloc_mb": 0.058,
+      "peak_rss_mb": 0.0,
+      "top_allocations": [
+        {
+          "traceback": "/usr/lib/python3.12/subprocess.py:548",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/home/hatch/workspace/repos/godot4-asset-vault/studio_service/benchmark.py:163",
+          "size_mb": 0.0,
+          "count": 2
+        },
+        {
+          "traceback": "/usr/lib/python3.12/subprocess.py:1023",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/usr/lib/python3.12/subprocess.py:1018",
+          "size_mb": 0.0,
+          "count": 1
+        },
+        {
+          "traceback": "/usr/lib/python3.12/subprocess.py:2085",
+          "size_mb": 0.0,
+          "count": 1
+        }
+      ]
+    }
+  },
+  "baselines": {
+    "integrated_loudness_8s_s": 0.536,
+    "png_save_level6_s": 2.61,
+    "png_save_level6_bytes": 2337286,
+    "png_save_level3_s": 0.4,
+    "png_save_level3_bytes": 2440471,
+    "png_save_level1_s": 0.48,
+    "png_save_level1_bytes": 2618148,
+    "render_gradient_backdrop_1080x1920_s": 0.34,
+    "render_gradient_backdrop_1080x1920_peak_rss_mb": 111.5,
+    "render_gradient_backdrop_2560x2560_s": 1.81,
+    "render_gradient_backdrop_2560x2560_peak_rss_mb": 300.6,
+    "forge_full_package_procedural_s": 33.35,
+    "forge_pipeline_self_test_s": 106.93,
+    "generate_android_apk_package_s": 17.06,
+    "forge_plan_s": 0.04,
+    "forge_audio_pack_s": 0.95,
+    "forge_status_refused_peers_s": 0.036,
+    "forge_status_blackhole_peers_s": 17.17,
+    "verify_assets_cold_s": 6.21,
+    "verify_assets_warm_s": 1.74,
+    "mcp_stdio_ping_behind_slow_call_s": 180.48
+  }
+}
