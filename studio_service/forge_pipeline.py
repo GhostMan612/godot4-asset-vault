@@ -19,7 +19,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,6 +81,49 @@ ZIP_STORED_SUFFIXES = frozenset({".png", ".wav", ".zip"})
 # next_offset cursor for the following page.
 FORGE_ARTIFACT_PAGE_SIZE = 50
 FORGE_SUMMARY_MAX_BYTES = 16 * 1024
+
+# W1: forge outputs carry a standalone SHA256SUMS.txt (standard
+# two-column format, verifiable with `sha256sum -c`) plus a VERSION.txt,
+# and the manifest records the vault version, the git SHA, and the
+# license. W1a (Track 11 amendment): the manifest's top-level license is
+# `MIT AND CC0-1.0` (MIT for code/shaders, CC0-1.0 for art/audio, per the
+# repo LICENSE header). Every file in a forge pack is generated asset
+# content — no vault source code ships in the pack — so the known
+# per-file license is CC0-1.0.
+FORGE_LICENSE = "MIT AND CC0-1.0"
+FORGE_ARTIFACT_LICENSE = "CC0-1.0"
+
+
+def _vault_version() -> str:
+    """Vault version from pyproject.toml (``[project].version``).
+
+    Falls back to ``"unknown"`` when the file is missing or unparsable
+    so a forge run never fails on version lookup. The version source is
+    pyproject.toml per W1 — note it currently reads 0.1.0 while the
+    latest git tag is v0.3.1; reconciling the two is a maintainer call,
+    not this plan's.
+    """
+    try:
+        with (ROOT / "pyproject.toml").open("rb") as f:
+            return str(tomllib.load(f)["project"]["version"])
+    except Exception:
+        return "unknown"
+
+
+def _git_sha() -> str:
+    """Full HEAD commit SHA, or ``"unknown"`` when git is unavailable."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        sha = proc.stdout.strip()
+        return sha if proc.returncode == 0 and sha else "unknown"
+    except Exception:
+        return "unknown"
 
 
 def _public_config(cfg: FoundryConfig) -> dict:
@@ -314,7 +359,11 @@ def forge_audio_pack(
     return manifest
 
 
-def _collect_artifacts(stage: Path, self_name: str = "forge_manifest.json") -> list[dict]:
+def _collect_artifacts(
+    stage: Path,
+    self_name: str = "forge_manifest.json",
+    exclude: set[str] | frozenset[str] | None = None,
+) -> list[dict]:
     # Manifest self-hash rule (M19): a manifest cannot record a hash of
     # itself — writing the entry changes the file being hashed, so the
     # recorded sha256 (and bytes) could never match the file on disk. The
@@ -322,11 +371,19 @@ def _collect_artifacts(stage: Path, self_name: str = "forge_manifest.json") -> l
     # sha256/bytes; verifiers must skip hash-checking that entry. Every
     # other entry carries a sha256 that verifies against the file on disk.
     # The same rule applies to the sprite pack_manifest.json in image_forge.
+    # W1: the same exclusion covers SHA256SUMS.txt (via `exclude`) — a
+    # checksums file cannot hash itself, and without the exclusion a
+    # re-forge into the same dir would collect the previous run's stale
+    # SHA256SUMS.txt, then record a hash the new write immediately
+    # invalidates, breaking `sha256sum -c` on the re-forged pack.
+    excluded = frozenset(exclude or ())
     artifacts: list[dict] = []
     for fp in sorted(stage.rglob("*")):
         if not fp.is_file():
             continue
         rel = fp.relative_to(stage).as_posix()
+        if rel in excluded:
+            continue
         if rel == self_name:
             artifacts.append({"path": rel, "self": True})
         else:
@@ -335,6 +392,11 @@ def _collect_artifacts(stage: Path, self_name: str = "forge_manifest.json") -> l
                     "path": rel,
                     "bytes": fp.stat().st_size,
                     "sha256": sha256_of(fp),
+                    # W1a: forge-generated files are asset content, so
+                    # the known per-file license is CC0-1.0. The self
+                    # entry carries no license — its exact shape
+                    # ({"path", "self"}) is pinned by the M19 tests.
+                    "license": FORGE_ARTIFACT_LICENSE,
                 }
             )
     return artifacts
@@ -391,6 +453,11 @@ def forge_full_package(
     ``include_artifacts=True`` to restore the artifact array, paginated
     at most 50 rows per page with ``total_matches`` and a ``next_offset``
     cursor; ``artifact_offset`` selects the page.
+
+    W1: the output dir also carries ``SHA256SUMS.txt`` (standard
+    two-column format, one line per artifact plus a line for the ZIP)
+    and ``VERSION.txt`` (pyproject version + HEAD SHA), and the manifest
+    records ``version``, ``git_sha``, and ``license`` (W1a).
     """
     c = cfg or FoundryConfig()
     slug = slugify(app_name)
@@ -454,6 +521,9 @@ def forge_full_package(
     manifest = {
         "status": "ok",
         "forge": "godot4-asset-vault",
+        "version": _vault_version(),
+        "git_sha": _git_sha(),
+        "license": FORGE_LICENSE,
         "app_name": app_name,
         "package_id": package_id,
         "genre": genre,
@@ -476,6 +546,16 @@ def forge_full_package(
     manifest_path = out_dir / "forge_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    # W1: VERSION.txt lands before the ZIP is built, so the bundle
+    # carries it and the artifact collector hashes it. Content is the
+    # exact SemVer from pyproject.toml plus the full HEAD SHA (Pack 1
+    # staging layout). A stale SHA256SUMS.txt from a previous forge into
+    # this dir is removed first, so the ZIP never carries the old run's
+    # checksums (the fresh file is emitted after the ZIP is built).
+    version_txt_path = out_dir / "VERSION.txt"
+    version_txt_path.write_text(f"{manifest['version']}\n{manifest['git_sha']}\n", encoding="utf-8")
+    (out_dir / "SHA256SUMS.txt").unlink(missing_ok=True)
+
     zip_path = out_dir.parent / f"{slug}_forge_pack.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for fp in sorted(out_dir.rglob("*")):
@@ -487,15 +567,31 @@ def forge_full_package(
                 else:
                     zf.write(fp, arcname)
 
-    artifacts = _collect_artifacts(out_dir)
+    artifacts = _collect_artifacts(out_dir, exclude={"SHA256SUMS.txt"})
     manifest["artifacts"] = artifacts
     manifest["artifact_count"] = len(artifacts)
     manifest["zip_path"] = str(zip_path)
     manifest["zip_sha256"] = sha256_of(zip_path)
     manifest["zip_size_mb"] = round(zip_path.stat().st_size / (1024 * 1024), 2)
+    # W1: paths of the release artifacts W2 publishes alongside the ZIP.
+    manifest["sha256sums_path"] = str(out_dir / "SHA256SUMS.txt")
+    manifest["version_txt_path"] = str(version_txt_path)
     # R24: the on-disk manifest keeps its full shape (artifacts array
     # included) — only the returned MCP response is slimmed down.
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    # W1: standalone checksums in the standard two-column format
+    # (`<sha256>  <relative-path>`), one line per artifact from the
+    # already-collected list — the manifest's self entry is excluded per
+    # the M19 rule (it carries no hash), and SHA256SUMS.txt itself is
+    # excluded for the same reason (it cannot hash itself). The ZIP
+    # lives in out_dir.parent, so its line carries a `../` prefix and
+    # `sha256sum -c SHA256SUMS.txt` run from the output dir verifies
+    # every line, ZIP included.
+    sha256sums_path = out_dir / "SHA256SUMS.txt"
+    sums_lines = [f"{entry['sha256']}  {entry['path']}" for entry in artifacts if "sha256" in entry]
+    sums_lines.append(f"{manifest['zip_sha256']}  ../{zip_path.name}")
+    sha256sums_path.write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
     if include_artifacts:
         page, total_matches, next_offset = _paginate_artifacts(artifacts, artifact_offset)
         response = dict(manifest)
@@ -550,6 +646,10 @@ def run_self_test() -> dict:
         }
         assert res["artifact_count"] >= 30
         assert Path(res["zip_path"]).is_file()
+        # W1: release artifacts ride along on every forge run.
+        assert res["license"] == "MIT AND CC0-1.0"
+        assert (Path(res["output_dir"]) / "SHA256SUMS.txt").is_file()
+        assert (Path(res["output_dir"]) / "VERSION.txt").is_file()
     return {
         "status": "ok",
         "self_test": "passed",
