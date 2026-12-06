@@ -213,7 +213,7 @@ def _backend_available(name: str, cfg: FoundryConfig) -> bool:
     return True
 
 
-def choose_backend(requested: str, cfg: FoundryConfig) -> str:
+def choose_backend(requested: str, cfg: FoundryConfig, available: dict[str, bool] | None = None) -> str:
     """Pick the image backend (M33).
 
     Precedence: an explicit ``requested`` backend wins; otherwise the
@@ -222,6 +222,11 @@ def choose_backend(requested: str, cfg: FoundryConfig) -> str:
     up; otherwise auto-detect comfyui → api → diffusers → procedural.
     ``"auto"`` is never returned: callers branch on a concrete name,
     so the old dead ``chosen == "auto"`` check is gone.
+
+    R12 (M7): ``available`` supplies pre-probed backend availability
+    (e.g. from forge_status's parallel probes) so the ComfyUI probe
+    is not repeated; a name missing from it is probed as before.
+    When omitted every candidate is probed as before.
     """
     requested = (requested or "").strip().lower()
     if requested in ("comfyui", "api", "diffusers", "procedural"):
@@ -230,7 +235,11 @@ def choose_backend(requested: str, cfg: FoundryConfig) -> str:
     if env in ("comfyui", "api", "diffusers", "procedural"):
         return env
     for candidate in ("comfyui", "api", "diffusers"):
-        if _backend_available(candidate, cfg):
+        if available is not None and candidate in available:
+            ok = available[candidate]
+        else:
+            ok = _backend_available(candidate, cfg)
+        if ok:
             return candidate
     return "procedural"
 
