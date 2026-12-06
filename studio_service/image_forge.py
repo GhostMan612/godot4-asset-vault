@@ -37,6 +37,7 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 from studio_service.android_apk_bundle import (
+    PNG_COMPRESS_LEVEL,
     _ollama_chat,
     _parse_llm_json_object,
     _safe_int,
@@ -362,7 +363,7 @@ def _procedural_image(
     draw.line((cx, cy - base * 0.22, cx, cy + base * 0.22), fill=(*accent, 170), width=max(2, base // 90))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    img.convert("RGB").save(output_path, format="PNG") if not chroma_key else img.save(output_path, format="PNG")
+    img.convert("RGB").save(output_path, format="PNG", compress_level=PNG_COMPRESS_LEVEL) if not chroma_key else img.save(output_path, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
     return {"backend": "procedural", "seed": seed}
 
 
@@ -562,12 +563,12 @@ def forge_sprite_package(
     with Image.open(raw_path) as im:
         normalized = _normalize_grid(im.convert("RGBA"), cols, rows, cell)
     sheet_path = sprite_dir / f"{slug}_sheet.png"
-    normalized.save(sheet_path, format="PNG")
+    normalized.save(sheet_path, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
     normal_img, spec_img = sobel_normal_and_spec(normalized, strength=2.4, spec_power=1.35, spec_gain=1.4)
     normal_path = sprite_dir / f"{slug}_sheet_n.png"
     spec_path = sprite_dir / f"{slug}_sheet_s.png"
-    normal_img.save(normal_path, format="PNG")
-    spec_img.save(spec_path, format="PNG")
+    normal_img.save(normal_path, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+    spec_img.save(spec_path, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
 
     frames_dir = sprite_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
@@ -575,7 +576,7 @@ def forge_sprite_package(
     for row in range(rows):
         for col in range(cols):
             fp = frames_dir / f"{slug}_f{len(frame_files):02d}.png"
-            normalized.crop((col * cell, row * cell, (col + 1) * cell, (row + 1) * cell)).save(fp, format="PNG")
+            normalized.crop((col * cell, row * cell, (col + 1) * cell, (row + 1) * cell)).save(fp, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
             frame_files.append(fp.relative_to(out_dir).as_posix())
 
     # M9: the sheet path is relative to the .tres file (the PR #1 pattern).
@@ -917,7 +918,7 @@ def forge_ui_kit(
     records = []
     for name, img in sheets.items():
         fp = out_dir / f"{name}.png"
-        img.save(fp, format="PNG")
+        img.save(fp, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
         records.append({"name": name, "path": str(fp), "sha256": sha256_of(fp)})
 
     gen = generate_image(
