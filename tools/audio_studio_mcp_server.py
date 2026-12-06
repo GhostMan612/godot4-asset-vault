@@ -51,12 +51,38 @@ def _tool_listings() -> list[dict]:
     ]
 
 
-def handle_message(message: dict) -> dict | None:
+def handle_message(message: object) -> dict | None:
+    # R3 (M1): a non-object line (JSON array / string / number) used to
+    # crash the stdio server with AttributeError on message.get("id");
+    # answer JSON-RPC -32600 Invalid Request instead, and the server
+    # keeps serving the lines after it.
+    if not isinstance(message, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: expected a JSON-RPC object"},
+        }
+
+    # R3 (m6): a request without an "id" is a notification (JSON-RPC
+    # 2.0 §4.1) — the server MUST NOT reply, not even with id: null.
+    if "id" not in message:
+        return None
+
     request_id = message.get("id")
     method = message.get("method")
 
     if method is None or str(method).startswith("notifications/"):
         return None
+
+    # R3 (M1): truthy non-dict params (e.g. params:[1]) used to crash
+    # on params.get("name"); params here are always an object.
+    params = message.get("params")
+    if params is not None and not isinstance(params, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32600, "message": "Invalid Request: params must be an object"},
+        }
 
     if method == "initialize":
         result = {
@@ -289,7 +315,18 @@ def _serve_stdio(in_stream, out_stream) -> None:
         except ValueError:
             response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         else:
-            response = handle_message(message)
+            # R3 (M1): handle_message used to sit outside any
+            # try/except, so one unexpected raise killed the server
+            # mid-stream; answer -32603 and keep serving instead.
+            try:
+                response = handle_message(message)
+            except Exception as exc:
+                request_id = message.get("id") if isinstance(message, dict) else None
+                response = {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32603, "message": f"Internal error: {exc}"},
+                }
         if response is not None:
             out_stream.write(json.dumps(response) + "\n")
             out_stream.flush()
