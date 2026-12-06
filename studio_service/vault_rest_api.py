@@ -32,6 +32,11 @@ from studio_service.path_sandbox import sandboxed_path
 # mistake or an abuse attempt (m22). Oversize bodies get 413.
 MAX_BODY_BYTES = 1_048_576
 
+# Streaming chunk for _send_file (R9/m8): file downloads are served in
+# 64 KiB chunks so a ~30 MB bundle costs ~64 KiB of server memory,
+# not the whole file.
+SEND_CHUNK_SIZE = 64 * 1024
+
 
 class RequestBodyTooLarge(ValueError):
     """Raised when Content-Length exceeds MAX_BODY_BYTES."""
@@ -86,13 +91,21 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _send_file(self, file_path: Path, content_type: str) -> None:
-        raw = file_path.read_bytes()
+        # R9 (m8): stream the file in 64 KiB chunks instead of
+        # read_bytes()ing the whole file into memory — a ~30 MB bundle
+        # download used to add ~30 MB to the server's peak RSS.
+        size = file_path.stat().st_size
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
-        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Content-Length", str(size))
         self.end_headers()
-        self.wfile.write(raw)
+        with file_path.open("rb") as fh:
+            while True:
+                chunk = fh.read(SEND_CHUNK_SIZE)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
 
     def _read_json_body(self) -> dict:
         """Read the request body as a JSON object (M31).

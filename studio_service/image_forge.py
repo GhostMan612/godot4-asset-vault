@@ -83,8 +83,22 @@ def resolve_output(value: str | Path | None, default_rel: str) -> Path:
     return sandboxed_output(value, default_rel, ROOT)
 
 
+# Chunk size for sha256_of (R9/m8): hash large files incrementally so
+# a ~30 MB bundle costs ~64 KiB of memory, not the whole file.
+HASH_CHUNK_SIZE = 64 * 1024
+
+
 def sha256_of(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    # R9 (m8): chunked hashlib — byte-identical digest to the old
+    # one-shot hashlib.sha256(path.read_bytes()).
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(HASH_CHUNK_SIZE)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 # ---------------------------------------------------------------------------
