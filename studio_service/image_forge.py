@@ -55,6 +55,8 @@ from studio_service.image_utils import (
     sobel_normal_and_spec,
 )
 from studio_service.path_sandbox import (
+    clamp_cfg_guidance,
+    clamp_diffusion_steps,
     clamp_dimension,
     clamp_sprite_grid,
     sandboxed_output,
@@ -411,6 +413,11 @@ def generate_image(
     # allocate a ~30 GB array (M36).
     width = clamp_dimension(width, 1024)
     height = clamp_dimension(height, 1024)
+    # Caller-controlled sampling args are clamped the same way (m3 / R18):
+    # steps=100000 would run the sampler 100000 times. The clamped values
+    # are the ones handed to the backend and reported in the result.
+    steps = clamp_diffusion_steps(steps, 24)
+    cfg_guidance = clamp_cfg_guidance(cfg_guidance, 6.5)
     final_seed = int(seed) if seed is not None else int.from_bytes(
         hashlib.sha256(f"{prompt}:{width}x{height}".encode("utf-8")).digest()[:4], "big"
     )
@@ -455,6 +462,8 @@ def generate_image(
         "path": str(output_path),
         "width": width,
         "height": height,
+        "steps": steps,
+        "cfg_guidance": cfg_guidance,
         "seed": final_seed,
         "sha256": sha256_of(output_path),
         **{k: v for k, v in meta.items() if k != "backend"},

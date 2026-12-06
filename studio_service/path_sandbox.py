@@ -27,6 +27,11 @@ existing ``forge_backgrounds`` shape of ``min(MAX, max(MIN, value))``):
   bound. Procedural SFX specs share the same 120 s max with a 0.05 s
   floor (``MIN_SFX_DURATION_S``), matching the 0.05 floor already used by
   ``studio_service/tcs_audio_bridge.py`` for TCS durations.
+- Diffusion sampling (m3 / R18): ``steps`` 1-150
+  (``MIN/MAX_DIFFUSION_STEPS``), ``cfg_guidance`` 1.0-30.0
+  (``MIN/MAX_CFG_GUIDANCE``). Audio pack lists (m3 / R18): each of
+  ``sfx_kinds`` / ``bgm_tracks`` is truncated to its first
+  ``MAX_AUDIO_PACK_ITEMS`` (32) entries.
 - Image-API URLs: only ``http``/``https`` with a host. ``file://`` and
   every other scheme are rejected (m25). No host allowlist: a local
   OpenAI-compatible server (including localhost) is a legitimate endpoint.
@@ -60,6 +65,21 @@ MAX_SPRITE_SHEET_DIMENSION = 4096
 MIN_BGM_DURATION_S = 1.0
 MAX_DURATION_S = 120.0
 MIN_SFX_DURATION_S = 0.05
+
+# --- Diffusion sampling (m3 / R18) ---
+# Unclamped ``steps``/``cfg_guidance`` are caller-controlled MCP args; a
+# 100000-step request would run the sampler 100000 times (or the ComfyUI
+# queue 100000 steps). 1-150 steps and 1.0-30.0 cfg bound the work while
+# leaving the whole useful range open (the forge default is 24 / 6.5).
+MIN_DIFFUSION_STEPS = 1
+MAX_DIFFUSION_STEPS = 150
+MIN_CFG_GUIDANCE = 1.0
+MAX_CFG_GUIDANCE = 30.0
+
+# --- Audio pack lists (m3 / R18) ---
+# A pack list is one WAV render + one manifest entry per item; 500 kinds
+# would be 500 renders. 32 bounds a pack to 32 SFX + 32 BGM at most.
+MAX_AUDIO_PACK_ITEMS = 32
 
 _CUE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f]")
@@ -154,6 +174,36 @@ def clamp_sfx_duration(value: object, default: float = 0.25) -> float:
         return min(MAX_DURATION_S, max(MIN_SFX_DURATION_S, float(value)))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return min(MAX_DURATION_S, max(MIN_SFX_DURATION_S, default))
+
+
+def clamp_diffusion_steps(value: object, default: int = 24) -> int:
+    """Clamp diffusion ``steps`` to MIN_DIFFUSION_STEPS..MAX_DIFFUSION_STEPS."""
+    try:
+        return min(MAX_DIFFUSION_STEPS, max(MIN_DIFFUSION_STEPS, int(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return min(MAX_DIFFUSION_STEPS, max(MIN_DIFFUSION_STEPS, default))
+
+
+def clamp_cfg_guidance(value: object, default: float = 6.5) -> float:
+    """Clamp diffusion ``cfg_guidance`` to MIN_CFG_GUIDANCE..MAX_CFG_GUIDANCE."""
+    try:
+        return min(MAX_CFG_GUIDANCE, max(MIN_CFG_GUIDANCE, float(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return min(MAX_CFG_GUIDANCE, max(MIN_CFG_GUIDANCE, default))
+
+
+def clamp_pack_list(items: object, max_items: int = MAX_AUDIO_PACK_ITEMS) -> list:
+    """Truncate a caller-supplied pack list to its first ``max_items`` entries.
+
+    Silent truncation, matching the other clamps in this module: a 500-kind
+    pack forges its first 32 kinds instead of rendering 500 WAVs (m3).
+    Non-list input yields an empty list (callers pass the defaults when
+    the argument is ``None`` before calling this).
+    """
+    try:
+        return list(items)[: max(1, int(max_items))]  # type: ignore[arg-type]
+    except TypeError:
+        return []
 
 
 def validate_http_url(url: str) -> str:
