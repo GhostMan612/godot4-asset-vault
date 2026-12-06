@@ -30,11 +30,18 @@ import urllib.request
 import numpy as np
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(ROOT / "tools") not in sys.path:
-    sys.path.insert(0, str(ROOT / "tools"))
+# W3: _CODE_ROOT is the checkout/bundle dir (sys.path + code lookups);
+# ROOT additionally honours VAULT_ROOT, so default outputs can live
+# outside the bundle dir under a frozen build.
+_CODE_ROOT = Path(__file__).resolve().parent.parent
+if str(_CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_CODE_ROOT))
+if str(_CODE_ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(_CODE_ROOT / "tools"))
+
+from studio_service.path_sandbox import resolve_vault_root
+
+ROOT = resolve_vault_root(_CODE_ROOT)
 
 from studio_service.android_apk_bundle import (
     PNG_COMPRESS_LEVEL,
@@ -62,12 +69,13 @@ from studio_service.path_sandbox import (
     clamp_diffusion_steps,
     clamp_dimension,
     clamp_sprite_grid,
+    resolve_default_output_dir,
     sandboxed_output,
     validate_http_url,
 )
 from bootstrap_vault import build_theme_tres
 
-FORGE_DIR = ROOT / "generated_bundles"
+FORGE_DIR = resolve_default_output_dir(ROOT)
 
 SPRITE_CELL = 256
 SPRITE_COLS = 4

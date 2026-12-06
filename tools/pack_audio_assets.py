@@ -21,9 +21,17 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+# W3: _CODE_ROOT is the checkout/bundle dir (sys.path + code lookups);
+# ROOT additionally honours VAULT_ROOT, so default outputs can live
+# outside the bundle dir under a frozen build. The packer is called
+# in-process by pack_cues, so its ROOT must agree with the caller's.
+_CODE_ROOT = Path(__file__).resolve().parent.parent
+if str(_CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_CODE_ROOT))
+
+from studio_service.path_sandbox import resolve_vault_root
+
+ROOT = resolve_vault_root(_CODE_ROOT)
 
 # Path sandbox + GDScript escaping (M37). studio_service.path_sandbox is
 # stdlib-only, so this standalone tool can import it once ROOT is on sys.path.
@@ -222,11 +230,14 @@ def update_license_section(records: list[dict]) -> None:
     atomic_write_text(LICENSES_MD_PATH, existing)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    """Pack a cue sheet. ``argv`` is the argument list (W3: the in-process
+    pack_cues call passes one); ``None`` parses ``sys.argv`` as before,
+    so the CLI is unchanged."""
     parser = argparse.ArgumentParser(description="Pack audio cues into Godot-ready WAVs and resources.")
     parser.add_argument("--cue-sheet", type=Path, default=DEFAULT_CUE_SHEET)
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.cue_sheet.exists():
         print(f"MISSING: {args.cue_sheet}", file=sys.stderr)

@@ -240,6 +240,8 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | `TCS_DAW_HOST` / `TCS_DAW_PORT` | `127.0.0.1` / `9450` | DAW IPC |
 | `VAULT_API_HOST` / `VAULT_API_PORT` | `127.0.0.1` / `8787` | REST forge |
 | `VAULT_API_KEY` | unset (per-session token for MCP `--http`; no auth for REST) | REST + MCP `--http` API key (401 without it) |
+| `VAULT_ROOT` | unset (repo checkout) | Vault root override (W3): re-roots `ROOT` in every forge module, so a frozen service reads/writes under this dir instead of the bundle dir |
+| `VAULT_OUTPUT_DIR` | unset (`<vault>/generated_bundles`) | Default output base override (W3): default forge outputs land here instead of `<vault>/generated_bundles`; wins over `VAULT_ROOT` for outputs |
 
 **Platform defaults (G2).** The path setting above (`TCS_REPO_DIR`) keeps
 its Windows default on Windows only; on Linux/macOS it defaults to unset.
@@ -260,3 +262,69 @@ LLMs decide **structure, palette, prompts and metadata**. Deterministic code
 produces **every byte** of the shipped assets. Same brief + seed + backend
 state => reproducible pack. `generated_bundles/` is gitignored; no generated
 ZIP is ever committed.
+
+## 8. Frozen (`--onedir`) builds — Windows (W3)
+
+The forge services ship as PyInstaller `--onedir` executables once D9
+(ship the `--onedir` bundle?) is decided. The spec is built already;
+shipping — the Windows build job, signing, distribution — is gated on
+D9 and is explicitly out of scope for W3.
+
+### Build
+
+```powershell
+pyinstaller --noconfirm forge-services.spec
+```
+
+This produces `dist/forge-services/` with both executables sharing one
+bundle directory:
+
+- `audio_studio_mcp_server.exe` — MCP stdio + HTTP JSON-RPC server
+- `vault_rest_api.exe` — REST API
+
+`--noconfirm` is a command-line flag (no spec-file equivalent);
+`--onedir` is the spec's `COLLECT` step; console mode is
+`console=True` on both `EXE` entries. The spec bundles the runtime-read
+repo files (`packs.json`, `pyproject.toml`, `THIRD_PARTY_LICENSES.md`,
+`audio/cue_sheet.json`) and the `numpy` / `Pillow` hidden imports, plus
+`pack_audio_assets` as a hidden import (see below).
+
+### Frozen layout
+
+Under `--onedir`, `__file__` resolves inside the bundle dir, so the
+`__file__`-relative `ROOT` every forge module computes points at the
+bundle dir. Two consequences, both fixed in code (W3):
+
+1. **`pack_cues` runs in-process.** It used to re-invoke
+   `[sys.executable, ROOT/"tools/pack_audio_assets.py"]` via subprocess;
+   under a frozen build `sys.executable` is the frozen exe, not a
+   Python interpreter, and the packer source file does not exist in the
+   bundle. `pack_cues` now calls `pack_audio_assets.main(argv)`
+   in-process with stdout/stderr captured, and the packer is bundled
+   as a hidden import — no subprocess spawn, same return envelope.
+   (One behaviour change: the old 120 s subprocess timeout is gone;
+   a hung pack now hangs the MCP call, as it did before the timeout
+   was added. Packs are bounded work — one WAV render per cue, 32 cues
+   max per sheet.)
+2. **Default outputs do not land next to the exe.** Set
+   `VAULT_OUTPUT_DIR` (e.g. `%LOCALAPPDATA%\GodotAssetVault`) or
+   `VAULT_ROOT` before launching either exe; `ROOT` honours
+   `VAULT_ROOT`, and the default output base (`generated_bundles/`)
+   honours `VAULT_OUTPUT_DIR` first, then `VAULT_ROOT`. Without either
+   variable the frozen services behave exactly like source runs, with
+   outputs under the bundle dir. Source-run behaviour is unchanged:
+   both variables are unset by default. There is no `sys._MEIPASS` /
+   `sys.frozen` handling anywhere — the env override is the mechanism,
+   not frozen detection.
+
+### Frozen smoke test (Windows only — cannot run on this Linux VM)
+
+```powershell
+$env:VAULT_OUTPUT_DIR = "$env:LOCALAPPDATA\GodotAssetVault"
+.\dist\forge-services\audio_studio_mcp_server.exe --self-test
+.\dist\forge-services\vault_rest_api.exe --self-test
+```
+
+Each exe must pass its `--self-test`; `pack_cues` must work from the
+frozen MCP server; and with `VAULT_OUTPUT_DIR` set, forge outputs must
+land there, not in `dist\forge-services\`.

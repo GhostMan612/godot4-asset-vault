@@ -38,8 +38,13 @@ import threading
 import urllib.parse
 
 from audio_studio_tools import TOOLS, call_tool
+from studio_service.path_sandbox import resolve_default_output_dir, resolve_vault_root
 
-ROOT = Path(__file__).resolve().parent.parent
+# W3: ROOT honours VAULT_ROOT like the other forge modules (see
+# tools/audio_studio_tools.py); the per-session HTTP token is a default
+# output, so it follows VAULT_OUTPUT_DIR / VAULT_ROOT instead of landing
+# next to the exe under a frozen build.
+ROOT = resolve_vault_root(Path(__file__).resolve().parent.parent)
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "godot4-asset-vault-forge"
@@ -71,7 +76,7 @@ MCP_WORKER_THREADS = 4
 # leaves the location open; the vault-owned generated_bundles/ dir
 # (gitignored) is the choice — the token lives next to the bundles
 # the endpoint produces, never in the repo tree proper.
-SESSION_TOKEN_FILE = ROOT / "generated_bundles" / ".mcp_http_token"
+SESSION_TOKEN_FILE = resolve_default_output_dir(ROOT) / ".mcp_http_token"
 
 
 def _resolve_http_api_key() -> tuple[str, Path | None, bool]:

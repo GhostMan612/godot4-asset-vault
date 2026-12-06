@@ -12,13 +12,16 @@ is unavailable.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+import traceback
 import urllib.error
 import urllib.request
 import warnings
@@ -28,13 +31,22 @@ from typing import Callable
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
+# W3: _CODE_ROOT is the checkout/bundle dir (sys.path + code lookups);
+# ROOT additionally honours VAULT_ROOT, so default outputs can live
+# outside the bundle dir under a frozen build.
+_CODE_ROOT = Path(__file__).resolve().parent.parent
+if str(_CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_CODE_ROOT))
+
+from studio_service.path_sandbox import resolve_default_output_dir, resolve_vault_root
+
+ROOT = resolve_vault_root(_CODE_ROOT)
 
 
 def _ollama_base_url() -> str:
     """Local LLM endpoint. Foundry config is canonical; never hardcode 11434."""
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
+    if str(_CODE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_CODE_ROOT))
     try:
         from studio_service.foundry_config import FoundryConfig
 
@@ -503,32 +515,85 @@ def pack_cues(arguments: dict) -> dict:
             ),
         }
     cue_sheet = sandboxed_path(str(cue_sheet_arg), ROOT)
-    cmd = [sys.executable, str(ROOT / "tools/pack_audio_assets.py"), "--cue-sheet", str(cue_sheet)]
+    argv = ["--cue-sheet", str(cue_sheet)]
     if arguments.get("dry_run"):
-        cmd.append("--dry-run")
-    # m22/P45: the packer used to run with no timeout — a hung pack
-    # hung the MCP call forever. 120 s matches tts_synthesize.
+        argv.append("--dry-run")
+    # W3 (frozen-build blocker 1): pack_cues used to re-invoke
+    # ``[sys.executable, ROOT/"tools/pack_audio_assets.py"]`` via
+    # subprocess. Under a frozen build ``sys.executable`` is the frozen
+    # exe, not a Python interpreter, and the packer source file does not
+    # exist in the bundle — the call fails. The packer now runs
+    # in-process (``pack_audio_assets.main(argv)``) with its stdout /
+    # stderr captured, so the frozen MCP server packs cues with no
+    # subprocess spawn at all. The return envelope is unchanged
+    # (status / returncode / cue_sheet / tailed stdout / stderr).
+    # One behaviour change: the old subprocess call had a 120 s timeout
+    # (m22/P45); an in-process call has no timeout to enforce — a hung
+    # pack now hangs the MCP call, as it did before m22. The packer
+    # itself is bounded work (one WAV render per cue, R18-capped at 32
+    # cues per sheet), so no new bound is added here.
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=120)
-    except subprocess.TimeoutExpired:
+        packer = _pack_audio_assets_module()
+        with (
+            contextlib.redirect_stdout(stdout_buf),
+            contextlib.redirect_stderr(stderr_buf),
+        ):
+            returncode = packer.main(argv)
+    except Exception:
+        # The old subprocess path surfaced a nonzero exit plus the
+        # traceback on stderr; the in-process path does the same, with
+        # returncode 1 and the traceback as the (tailed) stderr.
         return {
             "status": "error",
-            "returncode": None,
+            "returncode": 1,
             "cue_sheet": _display_path(cue_sheet),
-            "stdout": "",
-            "stderr": "pack_cues timed out after 120s",
+            "stdout": _tail_with_marker(stdout_buf.getvalue(), PACK_CUES_STDOUT_MAX),
+            "stderr": _tail_with_marker(traceback.format_exc(), PACK_CUES_STDERR_MAX),
         }
     return {
-        "status": "ok" if result.returncode == 0 else "error",
-        "returncode": result.returncode,
+        "status": "ok" if returncode == 0 else "error",
+        "returncode": returncode,
         "cue_sheet": _display_path(cue_sheet),
         # m16/P45: the old 2000-char tail cut silently — a truncated
         # JSON summary looked like a corrupt one. The cap is now
         # 20000 (a normal pack prints far less) and any truncation is
         # marked, so a consumer can tell cut output from whole output.
-        "stdout": _tail_with_marker(result.stdout, PACK_CUES_STDOUT_MAX),
-        "stderr": _tail_with_marker(result.stderr, PACK_CUES_STDERR_MAX),
+        "stdout": _tail_with_marker(stdout_buf.getvalue(), PACK_CUES_STDOUT_MAX),
+        "stderr": _tail_with_marker(stderr_buf.getvalue(), PACK_CUES_STDERR_MAX),
     }
+
+
+def _pack_audio_assets_module():
+    """Load ``tools/pack_audio_assets.py`` as a module (W3).
+
+    Import first: under a frozen build the packer is bundled as a
+    hidden import (see ``forge-services.spec``), and in source runs it
+    is importable whenever ``tools/`` is on ``sys.path``. Fall back to
+    loading it from its file location (the pre-W3 subprocess path
+    resolved the same file), so source runs without ``tools/`` on
+    ``sys.path`` keep working. The module is registered in
+    ``sys.modules`` under its own name, so repeated packs do not
+    re-execute its module-level code.
+    """
+    module = sys.modules.get("pack_audio_assets")
+    if module is not None:
+        return module
+    try:
+        import pack_audio_assets
+
+        return pack_audio_assets
+    except ImportError:
+        pass
+    module_path = _CODE_ROOT / "tools" / "pack_audio_assets.py"
+    if not module_path.exists():
+        raise FileNotFoundError(f"Missing audio packer module: {module_path}")
+    spec = importlib.util.spec_from_file_location("pack_audio_assets", module_path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["pack_audio_assets"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 # m16/P45: pack_cues output caps. The packer prints its JSON summary
@@ -545,7 +610,7 @@ def _tail_with_marker(text: str, cap: int) -> str:
 
 
 def _foundry_module():
-    module_path = ROOT / "studio_service" / "android_apk_bundle.py"
+    module_path = _CODE_ROOT / "studio_service" / "android_apk_bundle.py"
     if not module_path.exists():
         raise FileNotFoundError(f"Missing foundry module: {module_path}")
     spec = importlib.util.spec_from_file_location("android_apk_bundle", module_path)
@@ -575,7 +640,9 @@ def foundry_apk_bundle(arguments: dict) -> dict:
 
 def foundry_background(arguments: dict) -> dict:
     module = _foundry_module()
-    out = _foundry_output(arguments.get("output_path")) or (ROOT / "generated_bundles" / "background.png")
+    out = _foundry_output(arguments.get("output_path")) or (
+        resolve_default_output_dir(ROOT) / "background.png"
+    )
     return module.generate_background_asset(
         app_name=str(arguments.get("app_name", "SovereignApp")),
         theme_prompt=str(arguments.get("prompt", "dark gothic archive")),
@@ -587,13 +654,17 @@ def foundry_background(arguments: dict) -> dict:
 
 def foundry_sfx(arguments: dict) -> dict:
     module = _foundry_module()
-    out = _foundry_output(arguments.get("output_path")) or (ROOT / "generated_bundles" / "sfx.wav")
+    out = _foundry_output(arguments.get("output_path")) or (
+        resolve_default_output_dir(ROOT) / "sfx.wav"
+    )
     return module.synthesize_ui_sfx(str(arguments.get("kind", "tap")), out)
 
 
 def foundry_bgm(arguments: dict) -> dict:
     module = _foundry_module()
-    out = _foundry_output(arguments.get("output_path")) or (ROOT / "generated_bundles" / "bgm.wav")
+    out = _foundry_output(arguments.get("output_path")) or (
+        resolve_default_output_dir(ROOT) / "bgm.wav"
+    )
     return module.synthesize_bgm_loop(
         str(arguments.get("track_type", "title_theme")),
         out,
@@ -635,8 +706,8 @@ def generate_sheet_image(arguments: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def _forge_module(module_name: str):
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
+    if str(_CODE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_CODE_ROOT))
     import importlib
 
     return importlib.import_module(f"studio_service.{module_name}")
