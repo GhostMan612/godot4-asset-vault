@@ -13,6 +13,7 @@ never gets its own working tree polluted with generated artifacts.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -32,9 +33,16 @@ from studio_service.android_apk_bundle import (
 )
 from dataclasses import asdict
 
-from studio_service.foundry_config import FoundryConfig, check_environment
+from studio_service.foundry_config import (
+    FoundryConfig,
+    _environment_paths_warnings,
+    _environment_service_urls,
+    _probe_http,
+)
 from studio_service.image_utils import slugify
 from studio_service.image_forge import (
+    _backend_available,
+    choose_backend,
     forge_backgrounds,
     forge_splash_screens,
     forge_sprite_package,
@@ -43,7 +51,13 @@ from studio_service.image_forge import (
     resolve_output,
     sha256_of,
 )
-from studio_service.tcs_audio_bridge import AUDIO_SOURCES, probe_tcs, tcs_generate_pack
+from studio_service.tcs_audio_bridge import (
+    AUDIO_SOURCES,
+    _probe_tcs_daw_ipc,
+    _probe_tcs_mcp,
+    _probe_tcs_rest,
+    tcs_generate_pack,
+)
 
 DEFAULT_SFX = ("tap", "swipe", "confirm", "back", "error", "unlock")
 DEFAULT_BGM = ("title_theme", "menu_ambient", "gameplay_bgm")
@@ -81,31 +95,88 @@ def _public_config(cfg: FoundryConfig) -> dict:
     return out
 
 
+# R12 (M7): the 7 peer probes behind forge_status run concurrently in
+# one pool with an overall deadline. Per-probe timeouts are unchanged
+# (env probes 2 s, TCS probes 3 s, ComfyUI backend probe 2 s); the
+# deadline only caps a probe that hangs past its own timeout (e.g. a
+# DNS stall, which urlopen's timeout does not bound). A probe still
+# running at the deadline reports offline; its worker is a daemon
+# thread and dies on its own per-probe timeout. Sequential worst case
+# was ~17-19 s against black-holing peers (audit: 17.17 s); concurrent
+# worst case is the slowest per-probe timeout, ~3 s.
+FORGE_STATUS_PROBE_DEADLINE_S = 4.0
+FORGE_STATUS_PROBE_WORKERS = 7
+
+
+def _probe_result(future, default):
+    """A finished probe's value, or ``default`` when it missed the deadline or raised."""
+    if not future.done():
+        return default
+    try:
+        return future.result()
+    except Exception:
+        return default
+
+
 def forge_status(cfg: FoundryConfig | None = None) -> dict:
     """Report forge readiness: live services and available backends.
 
     No local paths are disclosed (M21/P32): the unauthenticated
     status endpoint must not leak install paths or service URLs.
+
+    R12 (M7): the 7 peer probes — 3 environment services, 3 TCS
+    surfaces, ComfyUI backend — run concurrently in one pool under
+    an overall ~4 s deadline, with each probe's existing per-probe
+    timeout kept. Response shape is unchanged from the sequential
+    version; ``check_environment``/``probe_tcs`` keep their
+    standalone sequential behavior for their other callers.
     """
     c = cfg or FoundryConfig()
-    env = check_environment(c)
-    tcs = probe_tcs(c)
-    from studio_service.image_forge import choose_backend, _backend_available
-
-    auto_backend = choose_backend("auto", c)
+    paths, warnings = _environment_paths_warnings(c)
+    urls = _environment_service_urls(c)
+    # One entry per probe: (result key, callable, offline default).
+    # ComfyUI is probed exactly once: the backend-availability result
+    # feeds both image_backends["comfyui"] and choose_backend, where
+    # the sequential version probed it twice.
+    tasks = [
+        ("ollama_11450_online", lambda: _probe_http(urls["ollama_11450_online"]), False),
+        ("tcs_api_online", lambda: _probe_http(urls["tcs_api_online"]), False),
+        ("comfyui_online", lambda: _probe_http(urls["comfyui_online"]), False),
+        ("tcs_mcp_online", lambda: _probe_tcs_mcp(c)[0], False),
+        ("tcs_daw_ipc_online", lambda: _probe_tcs_daw_ipc(c), False),
+        ("tcs_rest_online", lambda: _probe_tcs_rest(c), False),
+        ("comfyui_backend", lambda: _backend_available("comfyui", c), False),
+    ]
+    # No `with` block: exiting it would shutdown(wait=True) and block
+    # on a straggler past the deadline, defeating the deadline.
+    pool = ThreadPoolExecutor(max_workers=FORGE_STATUS_PROBE_WORKERS)
+    try:
+        futures = {key: pool.submit(fn) for key, fn, _ in tasks}
+        wait(list(futures.values()), timeout=FORGE_STATUS_PROBE_DEADLINE_S)
+        results = {key: _probe_result(futures[key], default) for key, _, default in tasks}
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    backends = {
+        name: (results["comfyui_backend"] if name == "comfyui" else _backend_available(name, c))
+        for name in ("comfyui", "api", "diffusers", "procedural")
+    }
     return {
         "status": "ok",
         "config": _public_config(c),
-        "paths": env["paths"],
-        "warnings": env["warnings"],
-        "services": env["services"],
-        "tcs": {
-            "daw_ipc_online": tcs["tcs_daw_ipc_online"],
-            "rest_online": tcs["tcs_rest_online"],
-            "mcp_online": tcs["tcs_mcp_online"],
+        "paths": paths,
+        "warnings": warnings,
+        "services": {
+            "ollama_11450_online": results["ollama_11450_online"],
+            "tcs_api_online": results["tcs_api_online"],
+            "comfyui_online": results["comfyui_online"],
         },
-        "image_backends": {name: _backend_available(name, c) for name in ("comfyui", "api", "diffusers", "procedural")},
-        "image_backend_selected": auto_backend,
+        "tcs": {
+            "daw_ipc_online": results["tcs_daw_ipc_online"],
+            "rest_online": results["tcs_rest_online"],
+            "mcp_online": results["tcs_mcp_online"],
+        },
+        "image_backends": backends,
+        "image_backend_selected": choose_backend("auto", c, available=backends),
         "audio_sources": list(AUDIO_SOURCES),
     }
 

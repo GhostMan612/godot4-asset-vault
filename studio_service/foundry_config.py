@@ -106,8 +106,25 @@ def _probe_http(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
-def check_environment(cfg: FoundryConfig | None = None) -> dict:
-    c = cfg or FoundryConfig()
+def _environment_service_urls(c: FoundryConfig) -> dict[str, str]:
+    """The three liveness URLs check_environment() probes (R12/M7).
+
+    Extracted so forge_status can submit the same probes to one
+    thread pool instead of running them sequentially here.
+    """
+    return {
+        "ollama_11450_online": f"{c.ollama_url.rstrip('/')}/api/tags",
+        "tcs_api_online": f"{c.tcs_api_url.rstrip('/')}/health",
+        "comfyui_online": f"{c.comfyui_url.rstrip('/')}/system_stats",
+    }
+
+
+def _environment_paths_warnings(c: FoundryConfig) -> tuple[dict, list]:
+    """Local path checks + config warnings (R12/M7) — no network.
+
+    Extracted so forge_status can assemble paths/warnings without
+    running the service probes (which it now runs concurrently).
+    """
     # Guard the empty string: Path("").exists() is True (it is "."),
     # so an unconfigured path must be checked as False, not probed.
     paths = {
@@ -125,15 +142,17 @@ def check_environment(cfg: FoundryConfig | None = None) -> dict:
             warnings.append(f"{field} is not configured ({env_name} unset; no default on this platform)")
         elif not exists:
             warnings.append(f"{field} does not exist (set {env_name} to a real directory)")
+    return paths, warnings
+
+
+def check_environment(cfg: FoundryConfig | None = None) -> dict:
+    c = cfg or FoundryConfig()
+    paths, warnings = _environment_paths_warnings(c)
     return {
         "config": asdict(c),
         "paths": paths,
         "warnings": warnings,
-        "services": {
-            "ollama_11450_online": _probe_http(f"{c.ollama_url.rstrip('/')}/api/tags"),
-            "tcs_api_online": _probe_http(f"{c.tcs_api_url.rstrip('/')}/health"),
-            "comfyui_online": _probe_http(f"{c.comfyui_url.rstrip('/')}/system_stats"),
-        },
+        "services": {key: _probe_http(url) for key, url in _environment_service_urls(c).items()},
     }
 
 

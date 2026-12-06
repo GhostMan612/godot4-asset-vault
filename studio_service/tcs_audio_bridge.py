@@ -552,26 +552,40 @@ def tcs_generate_pack(
     return {"status": "ok", "engine": "tcs_daw_ipc:game.export_godot_pack", "files": [str(f) for f in found], "result": result}
 
 
-def probe_tcs(cfg: FoundryConfig | None = None) -> dict:
-    c = cfg or FoundryConfig()
-    mcp_url = os.environ.get("TCS_MCP_URL", f"{c.tcs_api_url.rstrip('/')}/mcp").strip()
-    mcp_tools: list[str] = []
-    mcp_online = False
+def _tcs_mcp_url(c: FoundryConfig) -> str:
+    return os.environ.get("TCS_MCP_URL", f"{c.tcs_api_url.rstrip('/')}/mcp").strip()
+
+
+def _probe_tcs_mcp(c: FoundryConfig) -> tuple[bool, list[str]]:
+    """MCP tools/list probe (R12/M7): (online, tool names)."""
     try:
-        listed = _json_rpc_http(mcp_url, "tools/list", {}, req_id=1, timeout=3)
-        mcp_tools = [t.get("name", "") for t in listed.get("result", {}).get("tools", []) if isinstance(t, dict)]
-        mcp_online = True
+        listed = _json_rpc_http(_tcs_mcp_url(c), "tools/list", {}, req_id=1, timeout=3)
+        tools = [t.get("name", "") for t in listed.get("result", {}).get("tools", []) if isinstance(t, dict)]
+        return True, tools
     except Exception:
-        pass
+        return False, []
 
-    ipc_online = _daw_rpc("daw.get_state", {}, timeout=3, cfg=c) is not None
 
-    rest_online = False
+def _probe_tcs_daw_ipc(c: FoundryConfig) -> bool:
+    """DAW native-IPC probe (R12/M7)."""
+    return _daw_rpc("daw.get_state", {}, timeout=3, cfg=c) is not None
+
+
+def _probe_tcs_rest(c: FoundryConfig) -> bool:
+    """TCS REST /health probe (R12/M7)."""
     try:
         with urllib.request.urlopen(f"{c.tcs_api_url.rstrip('/')}/health", timeout=3) as resp:
-            rest_online = 200 <= resp.status < 400
+            return 200 <= resp.status < 400
     except Exception:
-        pass
+        return False
+
+
+def probe_tcs(cfg: FoundryConfig | None = None) -> dict:
+    c = cfg or FoundryConfig()
+    mcp_online, mcp_tools = _probe_tcs_mcp(c)
+    ipc_online = _probe_tcs_daw_ipc(c)
+    rest_online = _probe_tcs_rest(c)
+    mcp_url = _tcs_mcp_url(c)
 
     return {
         # One envelope (M31): the probe itself ran fine, so status is
