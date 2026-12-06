@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import argparse
 import hmac
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import secrets
 from pathlib import Path
 import sys
+import threading
 import urllib.parse
 
 from audio_studio_tools import TOOLS, call_tool
@@ -55,6 +57,15 @@ MAX_HTTP_BODY_BYTES = 1024 * 1024
 # connection gets this per-operation timeout, so an idle peer is
 # dropped instead of parking a thread forever.
 SOCKET_TIMEOUT_SECONDS = 30.0
+
+# R13 (M6): bounded worker pool for tools/call. The stdio server
+# used to run every tools/call synchronously on the reader thread,
+# so one slow call (e.g. generate_cue_sheet against a black-holed
+# Ollama, 180 s urlopen timeout) blocked ping for the full call.
+# tools/call now runs on this pool; initialize/ping/tools/list are
+# still answered inline on the reader thread. Responses are keyed
+# by id and may arrive out of order (JSON-RPC 2.0 permits this).
+MCP_WORKER_THREADS = 4
 
 # R7 (Track 12 amendment): per-session token file. The amendment
 # leaves the location open; the vault-owned generated_bundles/ dir
@@ -384,6 +395,39 @@ def self_test() -> int:
     return 0
 
 
+def _write_response(out_stream, write_lock, response) -> None:
+    """Write one JSON-RPC response line (R13).
+
+    The writer is shared by the reader thread (inline answers) and
+    the worker pool (tools/call answers), so every write+flush is
+    serialized under ``write_lock`` — two threads must never
+    interleave bytes on the same stdout line.
+    """
+    with write_lock:
+        out_stream.write(json.dumps(response) + "\n")
+        out_stream.flush()
+
+
+def _run_tools_call(message, out_stream, write_lock) -> None:
+    """Worker-thread body for one tools/call request (R13).
+
+    Same answer shape as the inline path (handle_message, -32603
+    on an unexpected raise, no reply for a notification), written
+    under the writer lock so the response lands as one clean line.
+    """
+    try:
+        response = handle_message(message)
+    except Exception as exc:
+        request_id = message.get("id") if isinstance(message, dict) else None
+        response = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32603, "message": f"Internal error: {exc}"},
+        }
+    if response is not None:
+        _write_response(out_stream, write_lock, response)
+
+
 def _serve_stdio(in_stream, out_stream) -> None:
     """Serve newline-delimited JSON-RPC from ``in_stream`` (m22/P45).
 
@@ -391,45 +435,66 @@ def _serve_stdio(in_stream, out_stream) -> None:
     is drained to its newline and answered with a -32700 parse error
     instead of being read whole into memory, and the server keeps
     serving the lines after it.
+
+    R13 (M6): ``tools/call`` is dispatched to a bounded worker pool
+    (``MCP_WORKER_THREADS``) so a slow call cannot block the reader
+    thread; ``initialize``/``ping``/``tools/list`` (and errors) are
+    answered inline. Responses carry their request ``id`` and may
+    arrive out of order. On EOF the pool is drained — in-flight
+    calls complete and their responses are written — before the
+    server exits, so a slow call is never cut off by stdin closing.
     """
-    while True:
-        chunk = in_stream.readline(MAX_STDIO_LINE_BYTES + 1)
-        if not chunk:
-            return
-        if len(chunk) > MAX_STDIO_LINE_BYTES and not chunk.endswith("\n"):
-            while chunk and not chunk.endswith("\n"):
-                chunk = in_stream.readline(MAX_STDIO_LINE_BYTES + 1)
-            response = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: request line exceeds {MAX_STDIO_LINE_BYTES} bytes"},
-            }
-            out_stream.write(json.dumps(response) + "\n")
-            out_stream.flush()
-            continue
-        line = chunk.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except ValueError:
-            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
-        else:
-            # R3 (M1): handle_message used to sit outside any
-            # try/except, so one unexpected raise killed the server
-            # mid-stream; answer -32603 and keep serving instead.
-            try:
-                response = handle_message(message)
-            except Exception as exc:
-                request_id = message.get("id") if isinstance(message, dict) else None
+    write_lock = threading.Lock()
+    with ThreadPoolExecutor(
+        max_workers=MCP_WORKER_THREADS, thread_name_prefix="mcp-worker"
+    ) as executor:
+        while True:
+            chunk = in_stream.readline(MAX_STDIO_LINE_BYTES + 1)
+            if not chunk:
+                return
+            if len(chunk) > MAX_STDIO_LINE_BYTES and not chunk.endswith("\n"):
+                while chunk and not chunk.endswith("\n"):
+                    chunk = in_stream.readline(MAX_STDIO_LINE_BYTES + 1)
                 response = {
                     "jsonrpc": "2.0",
-                    "id": request_id,
-                    "error": {"code": -32603, "message": f"Internal error: {exc}"},
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: request line exceeds {MAX_STDIO_LINE_BYTES} bytes"},
                 }
-        if response is not None:
-            out_stream.write(json.dumps(response) + "\n")
-            out_stream.flush()
+                _write_response(out_stream, write_lock, response)
+                continue
+            line = chunk.strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+            else:
+                # R13: only tools/call with an id leaves the reader
+                # thread. A notification (no id) has no reply to
+                # write, so it is handled inline like everything
+                # else; handle_message returns None for it.
+                if (
+                    isinstance(message, dict)
+                    and message.get("method") == "tools/call"
+                    and "id" in message
+                ):
+                    executor.submit(_run_tools_call, message, out_stream, write_lock)
+                    continue
+                # R3 (M1): handle_message used to sit outside any
+                # try/except, so one unexpected raise killed the server
+                # mid-stream; answer -32603 and keep serving instead.
+                try:
+                    response = handle_message(message)
+                except Exception as exc:
+                    request_id = message.get("id") if isinstance(message, dict) else None
+                    response = {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {"code": -32603, "message": f"Internal error: {exc}"},
+                    }
+            if response is not None:
+                _write_response(out_stream, write_lock, response)
 
 
 def main() -> int:
