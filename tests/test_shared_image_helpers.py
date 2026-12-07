@@ -1,11 +1,15 @@
 """Shared image helpers (m8/P43): one definition, imported everywhere.
 
-Golden values below were captured from the pre-refactor code
-(~/workspace/vault-wt/p43-goldens.json) and must be reproduced
-byte-for-byte by the shared implementations — except the theme
-normal map, where the old build_theme_packs algorithm (RGB avg,
-strength 1.6) is intentionally replaced by the canonical L-channel
-strength-2 form (the m8 drift).
+Golden values live in version-controlled data, not literals:
+``tests/golden/shared_image_helpers.json`` (Q4), re-captured from the
+current code by ``python3 tools/regen_goldens.py``. A deliberate
+behaviour change is a one-command regenerate plus a diff a reviewer
+can read; an accidental change fails this file's tests instead.
+
+The theme normal map carries an intentional, documented drift: the old
+build_theme_packs algorithm (RGB avg, strength 1.6) was replaced by
+the canonical L-channel strength-2 form (the m8 drift) — see the
+``notes.theme_normal_map`` entry in the golden file.
 """
 
 import hashlib
@@ -42,24 +46,32 @@ from studio_service.image_utils import (
     write_wav_mono,
 )
 
-SLUG_CASES = ['Hello World!', '  spaced  out  ', '', '!!!', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'UPPER_snake-Case', 'tap']
-SLUG_FORGE = ['hello_world', 'spaced_out', 'asset', 'asset', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'upper_snake_case', 'tap']
-SLUG_APK = ['hello_world', 'spaced_out', 'android_app', 'android_app', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'upper_snake_case', 'tap']
-SLUG_AUDIO = ['hello_world', 'spaced_out', 'audio', 'audio', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'upper_snake_case', 'tap']
-CHROMA_PIXELS = [[0, 0, 0, 0], [0, 0, 0, 0], [10, 200, 30, 255], [0, 0, 0, 0], [100, 100, 100, 255], [0, 0, 0, 0], [30, 30, 30, 255], [0, 0, 0, 0], [0, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 0], [10, 10, 10, 255], [0, 0, 0, 0], [0, 0, 0, 0], [90, 90, 200, 255], [0, 0, 0, 0]]
-THEME_NORMAL_PIXELS = [[100, 76, 255, 255], [72, 76, 255, 255], [70, 76, 255, 255], [70, 78, 255, 255], [72, 76, 255, 255], [100, 76, 255, 255], [100, 24, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [70, 26, 255, 255], [70, 26, 255, 255], [100, 24, 255, 255], [100, 26, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [70, 26, 255, 255], [98, 26, 255, 255], [98, 26, 255, 255], [70, 26, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [100, 26, 255, 255], [100, 24, 255, 255], [70, 26, 255, 255], [70, 26, 255, 255], [72, 24, 255, 255], [72, 24, 255, 255], [100, 24, 255, 255], [100, 76, 255, 255], [72, 76, 255, 255], [70, 78, 255, 255], [70, 76, 255, 255], [72, 76, 255, 255], [100, 76, 255, 255]]
-SOBEL_DEFECT_PNG = ['ffe809a122dc2816', '564154db8a15e81f']
-SOBEL_8DIR_PNG = ['b211c2a58f5cf66e', 'bb464d9d1a4636cb']
-WAV_RAW_SHA = 'fa88155ffe12b227'
-WAV_LUFS_SHA = 'ae62684a7a407725'
-# T1 (Dec 2026): the WAV goldens above are the SEEDED-TPDF-dithered
-# outputs. The pre-dither goldens were raw 0146e7241004f01c / lufs
-# 69510b4615bdd9ff; dither changes every 16-bit frame by design, so
-# the goldens were regenerated deliberately (same fixture, same
-# writer) — not silently broken. Determinism still holds: identical
-# input still yields identical bytes (see tests/test_wav_dither.py).
-BOOTSTRAP_TRES = '[gd_resource type="SpriteFrames" load_steps=5 format=3]\n\n[ext_resource type="Texture2D" path="res://tacplanshooter/sprites/test_sheet.png" id="1_sheet"]\n\n[sub_resource type="AtlasTexture" id="AtlasTexture_0_0"]\natlas = ExtResource("1_sheet")\nregion = Rect2(0, 0, 64, 64)\n\n[sub_resource type="AtlasTexture" id="AtlasTexture_1_0"]\natlas = ExtResource("1_sheet")\nregion = Rect2(64, 0, 64, 64)\n\n[sub_resource type="AtlasTexture" id="AtlasTexture_2_0"]\natlas = ExtResource("1_sheet")\nregion = Rect2(128, 0, 64, 64)\n\n[resource]\nanimations = [{\n"frames": [{\n"duration": 1.0,\n"texture": SubResource("AtlasTexture_0_0")\n}, {\n"duration": 1.0,\n"texture": SubResource("AtlasTexture_1_0")\n}],\n"loop": true,\n"name": &"idle",\n"speed": 6.0\n}, {\n"frames": [{\n"duration": 1.0,\n"texture": SubResource("AtlasTexture_2_0")\n}],\n"loop": false,\n"name": &"aim",\n"speed": 6.0\n}]\n'
-DEFECT_TRES_SHA = '076b4924181b2e6ef3a85a56e44db97cfdf51fa840907073deb22a607a802ddc'
+# Golden values (Q4): loaded from tests/golden/shared_image_helpers.json,
+# regenerated from current code by `python3 tools/regen_goldens.py`.
+# The test file owns the fixture *inputs* (below the loader); the JSON
+# file owns the expected *outputs*. See tools/regen_goldens.py for why
+# the inputs are mirrored there.
+GOLDEN_PATH = ROOT / "tests" / "golden" / "shared_image_helpers.json"
+
+
+def _load_golden():
+    with open(GOLDEN_PATH, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+_GOLDEN = _load_golden()
+SLUG_CASES = _GOLDEN["slug"]["cases"]
+SLUG_FORGE = _GOLDEN["slug"]["forge"]
+SLUG_APK = _GOLDEN["slug"]["apk"]
+SLUG_AUDIO = _GOLDEN["slug"]["audio"]
+CHROMA_PIXELS = _GOLDEN["chroma_pixels"]
+THEME_NORMAL_PIXELS = _GOLDEN["theme_normal_pixels"]
+SOBEL_DEFECT_PNG = _GOLDEN["sobel"]["defect_png"]
+SOBEL_8DIR_PNG = _GOLDEN["sobel"]["8dir_png"]
+WAV_RAW_SHA = _GOLDEN["wav"]["raw_sha"]
+WAV_LUFS_SHA = _GOLDEN["wav"]["lufs_sha"]
+BOOTSTRAP_TRES = _GOLDEN["bootstrap_tres"]
+DEFECT_TRES_SHA = _GOLDEN["defect_tres_sha"]
 
 
 def _png_sha(im):
