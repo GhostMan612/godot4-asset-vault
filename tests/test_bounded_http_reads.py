@@ -252,6 +252,13 @@ class TestImageForgeApiFetchBounded(_StubServerMixin):
             "IMAGE_API_KEY": "test-key",
         }
         self.enterContext(mock.patch.dict(os.environ, env))
+        # A1: validate_http_url now refuses loopback, and this stub server
+        # IS loopback by design — so these bounded-read tests bypass the
+        # validator (they test R22's read caps, not URL validation; SSRF
+        # behavior is covered by tests/test_ssrf_guard.py).
+        self.enterContext(
+            mock.patch.object(image_forge, "validate_http_url", side_effect=lambda u: u)
+        )
 
     def _call_api(self):
         return image_forge._generate_via_api(

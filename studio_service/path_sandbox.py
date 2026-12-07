@@ -45,8 +45,11 @@ existing ``forge_backgrounds`` shape of ``min(MAX, max(MIN, value))``):
   (600 s of 48 kHz stereo 16-bit is ~115 MB, under the byte cap, and
   a higher-rate file hits the byte cap first).
 - Image-API URLs: only ``http``/``https`` with a host. ``file://`` and
-  every other scheme are rejected (m25). No host allowlist: a local
-  OpenAI-compatible server (including localhost) is a legitimate endpoint.
+  every other scheme are rejected (m25). The host must resolve to a
+  public IP: private / loopback / link-local / reserved / multicast
+  addresses are refused (A1), so a loopback ``IMAGE_API_URL`` or an
+  image-API response URL pointing at an internal host is blocked.
+  No host allowlist beyond that — any public endpoint is accepted.
 - Atomic deliverables (m15 slice 2 / R21): ``atomic_write_text`` /
   ``atomic_write_bytes`` write to ``<stem>.tmp<suffix>`` next to the
   target and ``os.replace`` into place only after the full payload is
@@ -60,8 +63,10 @@ have the vault root on ``sys.path`` first (they already do this for
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
+import socket
 import urllib.parse
 from pathlib import Path
 
@@ -369,11 +374,70 @@ def clamp_pack_list(items: object, max_items: int = MAX_AUDIO_PACK_ITEMS) -> lis
         return []
 
 
+def _reject_non_public_ip(ip: ipaddress._BaseAddress, url: str) -> None:
+    """Refuse a resolved address that is not a public unicast address (A1).
+
+    Private, loopback, link-local, reserved and multicast addresses are
+    all refused: a fetched URL must never resolve to an internal host
+    (Ollama on 127.0.0.1:11450, cloud metadata on 169.254.169.254, or
+    any RFC 1918 address). ``not is_global`` is checked too: it catches
+    CGNAT shared space (100.64.0.0/10), which ``is_private`` misses on
+    Python 3.12. Raises ``ValueError`` naming the address.
+    """
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or not ip.is_global
+    ):
+        raise ValueError(
+            f"Blocked URL resolving to non-public address {ip}: {url!r}"
+        )
+
+
 def validate_http_url(url: str) -> str:
-    """Allow only http/https URLs with a host; reject file:// etc. (m25)."""
+    """Allow only http/https URLs whose host resolves to a public IP (m25, A1).
+
+    Scheme check first (``file://`` etc. rejected), then the destination
+    check: an IP-literal host is checked directly, a hostname is resolved
+    with :func:`socket.getaddrinfo` and EVERY resolved address must be
+    public — one private address in the answer is enough to refuse, since
+    the fetch may land on it. An unresolvable host is refused (fail
+    closed: the fetch would fail anyway).
+
+    Residual TOCTOU (A1 plan): this validates and the caller then fetches,
+    so a rebinding resolver could swap the answer between the two calls.
+    Closing it means pinning the resolved IP for the connection (custom
+    connect + Host/SNI handling) — deliberately NOT done here: the
+    operator-configured image API is the only URL source, and the
+    validate-then-fetch shape is the plan's stated scope. Recorded, not
+    hidden.
+    """
     parsed = urllib.parse.urlparse(str(url).strip())
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError(f"Blocked non-http(s) URL: {url!r}")
+    host = parsed.hostname
+    if not host:
+        raise ValueError(f"Blocked non-http(s) URL: {url!r}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        _reject_non_public_ip(ip, url)
+        return str(url)
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError as exc:
+        raise ValueError(
+            f"Blocked URL with unresolvable host {host!r}: {url!r}"
+        ) from exc
+    if not infos:
+        raise ValueError(f"Blocked URL with unresolvable host {host!r}: {url!r}")
+    for info in infos:
+        _reject_non_public_ip(ipaddress.ip_address(info[4][0]), url)
     return str(url)
 
 

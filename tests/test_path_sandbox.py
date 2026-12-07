@@ -3,10 +3,12 @@
 Offline, stdlib-only plus the sandbox module itself. No live services.
 """
 
+import socket
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -120,8 +122,17 @@ class TestValidators(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     validate_http_url(bad)
-        self.assertEqual(validate_http_url("https://example.com/api"), "https://example.com/api")
-        self.assertEqual(validate_http_url("http://127.0.0.1:8188/prompt"), "http://127.0.0.1:8188/prompt")
+        # A1: the public-URL pass case must not touch the live internet —
+        # stub the resolver to return a public address for example.com.
+        # The loopback case that used to pass here is now refused (A1);
+        # its coverage moved to tests/test_ssrf_guard.py.
+        public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        with mock.patch("socket.getaddrinfo", return_value=public):
+            self.assertEqual(
+                validate_http_url("https://example.com/api"), "https://example.com/api"
+            )
+        with self.assertRaises(ValueError):
+            validate_http_url("http://127.0.0.1:8188/prompt")
 
     def test_sanitize_cue_id_rejects_traversal(self):
         for bad in ("../escape", "a/b", "a\\b", "..", "", "cue id"):

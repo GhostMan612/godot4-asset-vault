@@ -257,6 +257,23 @@ def choose_backend(requested: str, cfg: FoundryConfig, available: dict[str, bool
     return "procedural"
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects instead of following them (A1).
+
+    ``urlopen`` follows 3xx redirects by default, so a validated URL
+    could 302 to loopback after the check — the book's redirect trap.
+    Raising here (rather than returning ``None``) makes the refusal a
+    clear error naming the redirect target. Used only for the image-API
+    item-URL fetch, where the response URL is API-supplied.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError(
+            f"Blocked redirect ({code}) to {newurl!r}: refusing to follow "
+            "redirects when fetching an image-API item URL (A1)"
+        )
+
+
 def _generate_via_api(
     prompt: str,
     output_path: Path,
@@ -293,7 +310,19 @@ def _generate_via_api(
     if item.get("b64_json"):
         raw = base64.b64decode(item["b64_json"])
     elif item.get("url"):
-        with urllib.request.urlopen(validate_http_url(item["url"]), timeout=120) as resp:
+        # A1: the item URL is supplied by the image API's response, so it
+        # is validated (public IP only) AND fetched with an opener that
+        # refuses redirects outright — urlopen follows 3xx by default, so
+        # a clean first-hop URL could otherwise 302 to loopback after
+        # validation. This is the plan's first option (refuse 3xx with a
+        # clear error) rather than re-validating every hop: a legitimate
+        # image API returns the image bytes directly, not a redirect.
+        # The generations POST above keeps the default opener: it talks
+        # to the operator-configured endpoint, already validated, and
+        # POST redirects are not part of this fetch's threat shape.
+        item_url = validate_http_url(item["url"])
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        with opener.open(item_url, timeout=120) as resp:
             raw = read_bounded(resp, MAX_IMAGE_RESPONSE_BYTES)
     else:
         raise RuntimeError("image API response contained neither b64_json nor url")
