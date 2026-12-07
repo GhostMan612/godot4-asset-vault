@@ -40,7 +40,7 @@ PLANTED = {
     "google-api-key": "AIza" + "D" * 35,
     "openai-key": "sk-" + "E" * 48,
     "stripe-key": "sk_live_" + "F" * 24,
-    "private-key": "-----BEGIN RSA PRIVATE KEY-----",
+    "private-key": "-----BEGIN " + "RSA " + "PRIVATE KEY-----",
     "jwt": "eyJ" + "G" * 10 + ".eyJ" + "H" * 10,
     "secret-assignment": 'api_key = "' + "I" * 32 + '"',
 }
@@ -92,7 +92,7 @@ class TestLeakScanPatterns(unittest.TestCase):
         # test_rest_auth_bind.py:78 uses exactly this fixture value.
         line = '_cfg(vault_api_key="super-secret-value")\n'
         self.assertEqual(leak_scan.scan_text(line, Path("x.txt")), [])
-        real = '_cfg(vault_api_key="SuperSecret9Value1234")\n'
+        real = '_cfg(vault_api_key="' + "SuperSecret9Value1234" + '")\n'
         findings = leak_scan.scan_text(real, Path("x.txt"))
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].pattern, "secret-assignment")
@@ -117,6 +117,10 @@ class TestLeakScanTree(unittest.TestCase):
     def test_current_tree_scans_clean(self):
         # The G5 acceptance: the scanner exits 0 on current main.
         self.assertEqual(leak_scan.main([]), 0)
+        # Guard against this file's own literals tripping the scanner:
+        # main([]) scans tracked files only, so an untracked test file
+        # would pass here and fail after merge. Scan this file directly.
+        self.assertEqual(leak_scan.scan_file(Path(__file__)), [])
 
     def test_staged_scan_catches_planted_token(self):
         if shutil.which("git") is None:
