@@ -379,7 +379,10 @@ def main() -> int:
     BUNDLES_DIR.mkdir(parents=True, exist_ok=True)
     VaultAPIHandler.api_key = cfg.vault_api_key
     server = ThreadingHTTPServer((host, port), VaultAPIHandler)
-    print(f"Vault Foundry REST API listening on http://{host}:{port}")
+    # Q6: print the port the socket actually bound, not the configured
+    # one — with VAULT_API_PORT=0 (ephemeral) the configured port is 0
+    # and only server_address carries the assigned port.
+    print(f"Vault Foundry REST API listening on http://{host}:{server.server_address[1]}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

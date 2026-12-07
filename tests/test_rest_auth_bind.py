@@ -16,6 +16,7 @@
 import dataclasses
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -386,7 +387,9 @@ class ServerBindTests(unittest.TestCase):
     def test_binds_configured_host_and_port(self):
         env = dict(os.environ)
         env["VAULT_API_HOST"] = "127.0.0.1"
-        env["VAULT_API_PORT"] = "18787"
+        # Q6: bind an ephemeral port (0) instead of fixed 18787, so
+        # two concurrent runs of this test can no longer collide.
+        env["VAULT_API_PORT"] = "0"
         proc = subprocess.Popen(
             # -u: unbuffered, or the "listening" line sits in the
             # child's pipe buffer and readline() blocks forever.
@@ -399,14 +402,20 @@ class ServerBindTests(unittest.TestCase):
         )
         try:
             deadline = time.time() + 15
+            port = None
             line = ""
             while time.time() < deadline:
                 line = proc.stdout.readline()
-                if "listening on http://127.0.0.1:18787" in line:
+                match = re.search(
+                    r"listening on http://127\.0\.0\.1:(\d+)", line
+                )
+                if match:
+                    port = int(match.group(1))
                     break
-            self.assertIn("18787", line)
+            self.assertIsNotNone(port, f"no listening line seen; last line: {line!r}")
+            self.assertNotEqual(port, 0, "server printed the unbound port 0")
             with urllib.request.urlopen(
-                "http://127.0.0.1:18787/health", timeout=5
+                f"http://127.0.0.1:{port}/health", timeout=5
             ) as resp:
                 self.assertEqual(resp.status, 200)
         finally:
