@@ -175,8 +175,14 @@ class TestPackCuesNits(unittest.TestCase):
         self.assertIn("truncated", marked)
         self.assertTrue(marked.endswith("TAIL"))
 
-    def test_pack_cues_timeout_is_an_error_envelope(self):
-        # m22: a hung packer returns an error, not a hang.
+    def test_pack_cues_malformed_sheet_is_an_error_envelope(self):
+        # W3 removed the 120 s subprocess timeout (m22) along with the
+        # subprocess itself: pack_cues now calls the packer in-process
+        # (pack_audio_assets.main), and an in-process call has no
+        # timeout to enforce. What survives is the error-envelope
+        # contract: a packer failure surfaces as status "error" with
+        # the traceback on stderr. An empty sheet is malformed — the
+        # packer requires the "pack" key — so it exercises that path.
         tools = _load_tools()
         import tempfile
 
@@ -184,23 +190,41 @@ class TestPackCuesNits(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="nits_", dir=str(ROOT)) as tmp:
             sheet = Path(tmp) / "cues.json"
             sheet.write_text("{}", encoding="utf-8")
-            with mock.patch.object(tools.subprocess, "run", side_effect=subprocess.TimeoutExpired("cmd", 120)):
-                out = tools.pack_cues({"cue_sheet": str(sheet)})
+            out = tools.pack_cues({"cue_sheet": str(sheet)})
         self.assertEqual(out["status"], "error")
-        self.assertIn("timed out", out["stderr"])
+        self.assertEqual(out["returncode"], 1)
+        self.assertIn("KeyError", out["stderr"])
+        self.assertIn("'pack'", out["stderr"])
 
     def test_pack_cues_returns_whole_short_stdout(self):
+        # m16: the in-process pack (W3) returns the packer's whole
+        # short stdout, untruncated and unmarked. A dry run over a
+        # valid empty sheet prints one short line and writes nothing,
+        # so the envelope stdout is exactly that line.
         tools = _load_tools()
         import tempfile
 
-        fake = subprocess.CompletedProcess(args=["pack"], returncode=0, stdout='{"status": "ok"}', stderr="")
+        # pack_cues sandboxes the cue-sheet path: it must be under ROOT.
+        # The sheet must carry the keys the packer requires ("pack",
+        # "source_dir", "output_dir"); an empty {} sheet is malformed
+        # and raises KeyError: 'pack' (see the test above).
+        sheet_text = json.dumps(
+            {
+                "pack": "nits",
+                "source_dir": "audio",
+                "output_dir": "nits_tmp/out",
+                "buses": [],
+                "cues": [],
+            }
+        )
         with tempfile.TemporaryDirectory(prefix="nits_", dir=str(ROOT)) as tmp:
             sheet = Path(tmp) / "cues.json"
-            sheet.write_text("{}", encoding="utf-8")
-            with mock.patch.object(tools.subprocess, "run", return_value=fake) as run:
-                out = tools.pack_cues({"cue_sheet": str(sheet)})
-        self.assertEqual(out["stdout"], '{"status": "ok"}')
-        self.assertEqual(run.call_args.kwargs["timeout"], 120)
+            sheet.write_text(sheet_text, encoding="utf-8")
+            out = tools.pack_cues({"cue_sheet": str(sheet), "dry_run": True})
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["returncode"], 0)
+        self.assertEqual(out["stdout"], "DRY RUN: 0 cues, 0 buses\n")
+        self.assertNotIn("truncated", out["stdout"])
 
 
 class TestPlannedCountNit(unittest.TestCase):

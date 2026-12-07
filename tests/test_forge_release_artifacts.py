@@ -77,8 +77,14 @@ class TestVaultVersionHelpers(unittest.TestCase):
         # A directory with no pyproject.toml and no .git: both helpers
         # must degrade to "unknown" instead of raising, so a forge run
         # never fails on version lookup.
+        # W3 split the roots: _vault_version() reads ROOT (pyproject)
+        # while _git_sha() runs git with cwd=_CODE_ROOT, so both names
+        # must point at the empty dir for the fallback to engage.
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(forge_pipeline, "ROOT", Path(tmp)):
+            with (
+                mock.patch.object(forge_pipeline, "ROOT", Path(tmp)),
+                mock.patch.object(forge_pipeline, "_CODE_ROOT", Path(tmp)),
+            ):
                 self.assertEqual(_vault_version(), "unknown")
                 self.assertEqual(_git_sha(), "unknown")
 
