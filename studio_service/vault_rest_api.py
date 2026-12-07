@@ -43,6 +43,11 @@ MAX_BODY_BYTES = 1_048_576
 # not the whole file.
 SEND_CHUNK_SIZE = 64 * 1024
 
+# A2: static product banner — the stdlib default (BaseHTTP/0.6
+# Python/x.y.z) advertises the exact Python patch version on every
+# response; version_string() returns this instead (no Python token).
+SERVER_BANNER = "godot4-asset-vault-forge"
+
 
 class RequestBodyTooLarge(ValueError):
     """Raised when Content-Length exceeds MAX_BODY_BYTES."""
@@ -65,6 +70,17 @@ def _download_url(out_path: Path) -> str | None:
 class VaultAPIHandler(BaseHTTPRequestHandler):
     # Set by main(): the configured VAULT_API_KEY ("" = no auth).
     api_key: str = ""
+
+    def version_string(self) -> str:
+        # A2: suppress the stdlib Server banner — no Python version
+        # leaks on any response (the default is
+        # "BaseHTTP/0.6 Python/3.12.3").
+        return SERVER_BANNER
+
+    def _send_security_headers(self) -> None:
+        # A2: X-Content-Type-Options: nosniff on every response —
+        # callers must not sniff a JSON/file body as another type.
+        self.send_header("X-Content-Type-Options", "nosniff")
 
     def _require_auth(self) -> bool:
         """Opt-in API key (M21/P32): when a key is configured, /api/v1/*
@@ -93,6 +109,7 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(raw)
 
@@ -105,6 +122,7 @@ class VaultAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
         self.send_header("Content-Length", str(size))
+        self._send_security_headers()
         self.end_headers()
         with file_path.open("rb") as fh:
             while True:

@@ -185,6 +185,77 @@ class RestAuthTests(unittest.TestCase):
         self.assertEqual(payload["status"], "ok")
 
 
+class RestSecurityHeadersTests(unittest.TestCase):
+    """A2: no stdlib Server banner, nosniff on every response.
+
+    Live server on an ephemeral loopback port (never 8787/8790):
+    /health (JSON), a 404 JSON response, and a file download
+    (_send_file) all carry the static product banner with no
+    Python/ token and X-Content-Type-Options: nosniff.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="vault_rest_a2_")
+        cls._bundles = Path(cls._tmp.name) / "bundles"
+        cls._bundles.mkdir()
+        (cls._bundles / "a2_probe.zip").write_bytes(b"PK\x03\x04probe")
+        cls._patcher = mock.patch.object(
+            vault_rest_api, "BUNDLES_DIR", cls._bundles
+        )
+        cls._patcher.start()
+        cls._server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), vault_rest_api.VaultAPIHandler
+        )
+        cls.port = cls._server.server_address[1]
+        cls._thread = threading.Thread(
+            target=cls._server.serve_forever, daemon=True
+        )
+        cls._thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._server.shutdown()
+        cls._server.server_close()
+        cls._patcher.stop()
+        cls._tmp.cleanup()
+
+    def _raw(self, path):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.headers, exc.read()
+
+    def _assert_banner_and_nosniff(self, headers):
+        server = headers.get("Server")
+        self.assertIsNotNone(server, "no Server header on response")
+        self.assertNotIn("Python/", server)
+        self.assertNotIn("BaseHTTP", server)
+        self.assertEqual(server, vault_rest_api.SERVER_BANNER)
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+
+    def test_health_has_suppressed_banner_and_nosniff(self):
+        code, headers, body = self._raw("/health")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body.decode("utf-8"))["status"], "ok")
+        self._assert_banner_and_nosniff(headers)
+
+    def test_error_json_has_suppressed_banner_and_nosniff(self):
+        code, headers, body = self._raw("/no-such-route")
+        self.assertEqual(code, 404)
+        self.assertEqual(json.loads(body.decode("utf-8"))["status"], "error")
+        self._assert_banner_and_nosniff(headers)
+
+    def test_file_download_has_suppressed_banner_and_nosniff(self):
+        code, headers, body = self._raw("/api/v1/bundles/a2_probe.zip")
+        self.assertEqual(code, 200)
+        self.assertEqual(body, b"PK\x03\x04probe")
+        self.assertEqual(headers.get("Content-Type"), "application/zip")
+        self._assert_banner_and_nosniff(headers)
+
+
 class RestBodyCapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
