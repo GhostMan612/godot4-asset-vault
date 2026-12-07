@@ -103,3 +103,8 @@ environment (see `PROVENANCE.md`); the `.tres` outputs are byte-identical.
 Verify the tree with `python3 tools/verify_assets.py` (dangling
 `ext_resource` refs, `.import` sidecars, shader wiring) and the pack
 catalog with `python3 tools/build_pack_catalog.py --check`.
+
+Scan the tree for leaked secrets / API keys with
+`python3 tools/leak_scan.py` (G5 gate: exits 0 on a clean tree, 1 on a
+finding; the same step runs in the Forge Check workflow, and
+`.pre-commit-config.yaml` runs it `--staged` before each commit).
