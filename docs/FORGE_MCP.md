@@ -189,7 +189,17 @@ outside the vault via `output_root`.
    optional `IMAGE_API_MODEL`. OpenAI-compatible `/images/generations`;
    accepts `b64_json` or `url` responses.
 3. **Diffusers** — `LOCAL_DIFFUSERS_MODEL` (default `stabilityai/sdxl-turbo`),
-   requires `torch` + `diffusers` in the active Python.
+   requires `torch` + `diffusers` in the active Python. The model is
+   pinned to a specific commit, not a floating branch/tag: every
+   `from_pretrained` call passes `revision=<pinned SHA>` (default
+   `71153311d3dbb46851df1931d3ca6e939de83304`, the `sdxl-turbo` main
+   head live-verified 2026-12-06). Override with
+   `LOCAL_DIFFUSERS_REVISION`, or a `model@revision` form of
+   `LOCAL_DIFFUSERS_MODEL` (the env var wins over the `@` suffix).
+   The image meta records `model_id`, `model_revision`, and
+   `weight_digest` (`sha256:<hex>` over the cached weight files, or
+   `unavailable` when the pinned snapshot is not in the local HF
+   cache); pack manifests carry the same triple as `image_model`.
 4. **Procedural** — always available. Deterministic gradient + geometric motif,
    with magenta chroma-key background for sprites.
 
@@ -234,7 +244,8 @@ When the DAW is closed, every audio request cleanly falls back to deterministic
 | `LOCAL_LLM_MODEL` | `qwen3.5:4b` | installed local model |
 | `COMFYUI_URL` / `COMFYUI_CHECKPOINT` | `...:8188` / SDXL | diffusion backend |
 | `IMAGE_API_URL` / `IMAGE_API_KEY` / `IMAGE_API_MODEL` | unset | cloud image API |
-| `LOCAL_DIFFUSERS_MODEL` | `stabilityai/sdxl-turbo` | local diffusion |
+| `LOCAL_DIFFUSERS_MODEL` | `stabilityai/sdxl-turbo` | local diffusion (accepts a `model@revision` form) |
+| `LOCAL_DIFFUSERS_REVISION` | `71153311d3dbb46851df1931d3ca6e939de83304` (pinned `sdxl-turbo` commit) | Diffusers revision pin; wins over the `@revision` suffix |
 | `TCS_REPO_DIR` | unset on Linux/macOS; `C:\Toxic Creationz Studio` on Windows | TCS repo for MCP stdio |
 | `TCS_API_URL` | `http://127.0.0.1:8000` | TCS REST |
 | `TCS_DAW_HOST` / `TCS_DAW_PORT` | `127.0.0.1` / `9450` | DAW IPC |
