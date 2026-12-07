@@ -408,3 +408,15 @@ attaching the Jolt opt-in correction (D5 explicitly declining Jolt for
 TacPlanShooter stands). D13 delta track, not a full re-audit.
 
 Vault fit unchanged: Pack 3 + Pack 9 only.
+
+---
+
+# Generative Asset Forge: Image-Gen Pipelines, Deterministic Procedural Art & Audio QA — Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set built 6 Dec 2026 to close the vault→Drive brain gaps (G-1–G-13) found in the reverse audit — the vault's own image chain, procedural generation, and audio QA, which no earlier book covered. Keep in repo so any agent working the vault can read the same source.
+
+- `generative_asset_forge_complete_masterbook.pdf` — Generative Asset Forge Complete 10-Pack Masterbook, all 10 packs, 12 pp A4 (Image-Gen Backend Ladder & Auto-Detection; ComfyUI, Cloud Image APIs, Diffusers & Clamping; Image-API SSRF Hardening & SDXL Weight Licensing; Deterministic Procedural Art & SHA-256 Seed Derivation; Fast Packaging STORED-Media ZIPs & PNG Tuning; Zero-SciPy ITU-R BS.1770-4 Loudness in Pure NumPy; Audio Content-QA CI Gates & Mastering Ceilings; Two-Process Determinism & ZIP Round-Trip Testing; Hardened Local Services, Store Bundles & Leak-Scan CI; Visual Capstone, Architecture Gallery & Prompt-Builder)
+
+Fit here — STRONGEST FIT of any repo, this book IS the vault: Pack 1–2 the image chain (ComfyUI → API → Diffusers → Procedural precedence, probes, `sd_xl_base_1.0` / `gpt-image-1` / `sdxl-turbo` defaults, clamping); Pack 3 SSRF hardening (not-`is_global` CGNAT check, every-DNS check, TOCTOU) + SDXL licensing (Open RAIL++-M vs Stability AI Community License, free commercial use only under $1M/yr); Pack 4–5 deterministic procedural art (SHA-256[:4] seeds, stage offsets +0/+100/+200/+300) + STORED-media ZIPs (−91.5% wall time, +0.55% size) and PNG tuning; Pack 6 pure-NumPy BS.1770-4 (zero-SciPy K-weighting biquads, +0.06 LU vs ffmpeg loudnorm); Pack 7 audio content-QA gates; Pack 8 two-process determinism + ZIP round-trip testing (the Q5/Q2 test recipes); Pack 9 hardened local services (stdlib headers, ephemeral-port tests, token mint, listing ≠ AAB). Caveats: the book was built from the vault's code and the gap audit — its snippets describe the vault, they are not independent corroboration of it; the SDXL license rows state the G-3 bound but do not settle D16 (accept vs restrict).
+
+Working notes (tuned to this repo): none yet — the gap mapping is the vault→Drive brain-gap audit at `~/workspace/your_files/godot4-asset-vault-drive-brain-gap-audit-2026-12-06.md` (G-1–G-13) and the G-1/G-2/G-3 drafts at `~/workspace/your_files/godot4-asset-vault-drive-brain-additions-g1-g3-2026-12-06.md`.
