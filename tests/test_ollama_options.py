@@ -103,7 +103,7 @@ class BriefBudgetTests(unittest.TestCase):
     def test_10kb_brief_truncated_and_plan_succeeds(self):
         seen = []
 
-        def fake_chat(cfg, system, user, timeout=60, json_mode=False):
+        def fake_chat(cfg, system, user, timeout=60, json_mode=False, **_kwargs):
             seen.append(user)
             return None  # no LLM: deterministic plan must still come back
 

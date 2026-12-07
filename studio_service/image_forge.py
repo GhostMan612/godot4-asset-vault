@@ -55,6 +55,7 @@ from studio_service.android_apk_bundle import (
     render_gradient_backdrop,
 )
 from studio_service.foundry_config import FoundryConfig
+from studio_service.llm_json_schemas import FORGE_PLAN_SCHEMA, SCHEMA_NAMES
 from studio_service.image_utils import (
     MAX_IMAGE_RESPONSE_BYTES,
     chroma_key_and_despill,
@@ -155,6 +156,11 @@ def plan_assets(
         f"App: {app_name}. Genre: {genre}. Brief: {_truncate_brief(brief, c)}",
         timeout=180,
         json_mode=True,
+        # L1: the forge-plan schema is enforced at the sampler; the
+        # M28 strict parse + per-field cleaning below stay as the
+        # second gate, so a wrong-shape reply still falls back.
+        json_schema=FORGE_PLAN_SCHEMA,
+        schema_name=SCHEMA_NAMES["plan"],
     )
     if not content:
         return plan

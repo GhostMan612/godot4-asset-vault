@@ -27,6 +27,7 @@ if str(_CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(_CODE_ROOT))
 
 from studio_service.foundry_config import FoundryConfig
+from studio_service.llm_json_schemas import PALETTE_SCHEMA, SCHEMA_NAMES
 from studio_service.image_utils import slugify, write_wav_mono
 from studio_service.path_sandbox import (
     clamp_bgm_duration,
@@ -128,16 +129,26 @@ def _ollama_chat(
     user_prompt: str,
     timeout: int = 60,
     json_mode: bool = False,
+    json_schema: dict | None = None,
+    schema_name: str | None = None,
 ) -> str | None:
     """One Ollama chat-completions call. ``json_mode`` requests a JSON
     object response (OpenAI-compatible ``response_format``) — callers
     that need structured output must set it and parse with
     :func:`_parse_llm_json_object`; never regex-scrape JSON out of
-    free text (M28). Sampling/runtime knobs come from the config's
-    ``options`` block (M29) — seed/num_ctx/num_predict/temperature/
-    top_p/keep_alive — so plans are reproducible and bounded; the
-    top-level ``temperature`` is kept for OpenAI-compatible servers
-    that ignore Ollama's ``options`` block."""
+    free text (M28). When ``json_schema`` is supplied (L1), the schema
+    is enforced at the sampler via ``response_format: {"type":
+    "json_schema", "json_schema": {"name": ..., "strict": true,
+    "schema": {...}, "additionalProperties": false}}`` instead of the
+    bare ``{"type": "json_object"}`` — the model physically cannot
+    emit a wrong key, a wrong type, or a missing required field. A
+    ``json_schema`` without ``json_mode`` still enables the schema
+    form (the schema implies JSON output). Sampling/runtime knobs come
+    from the config's ``options`` block (M29) — seed/num_ctx/
+    num_predict/temperature/top_p/keep_alive — so plans are
+    reproducible and bounded; the top-level ``temperature`` is kept
+    for OpenAI-compatible servers that ignore Ollama's ``options``
+    block."""
     payload: dict = {
         "model": cfg.ollama_model,
         "temperature": cfg.ollama_temperature,
@@ -154,7 +165,17 @@ def _ollama_chat(
             {"role": "user", "content": user_prompt},
         ],
     }
-    if json_mode:
+    if json_schema is not None:
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_name or "llm_json",
+                "strict": True,
+                "schema": json_schema,
+                "additionalProperties": False,
+            },
+        }
+    elif json_mode:
         payload["response_format"] = {"type": "json_object"}
     try:
         req = urllib.request.Request(
@@ -232,6 +253,10 @@ def expand_brief_via_local_llm(app_name: str, genre: str, brief: str, cfg: Found
         "Return strict JSON with keys primary, secondary, accent, highlight (6-digit hex colors), mood, and tagline (max 60 chars).",
         f"App: {app_name}. Genre: {genre}. Brief: {_truncate_brief(brief, c)}",
         json_mode=True,
+        # L1: the palette schema is enforced at the sampler; the M28
+        # strict parse + M27 hex validation below stay as the second gate.
+        json_schema=PALETTE_SCHEMA,
+        schema_name=SCHEMA_NAMES["palette"],
     )
     if content:
         parsed = _parse_llm_json_object(content)
