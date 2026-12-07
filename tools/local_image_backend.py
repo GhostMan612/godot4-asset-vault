@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,141 @@ CHROMA_SUFFIX = (
     "Completely flat uniform solid magenta (#FF00FF) background with zero grid lines, "
     "zero text, zero labels, and zero floor shadows."
 )
+
+
+# L2: Diffusers model revision pin. from_pretrained used to float on the
+# repo's default branch, so an upstream push to `main` could silently
+# change forge outputs. Every Diffusers load now passes an explicit
+# commit SHA. The default is the stabilityai/sdxl-turbo `main` head
+# live-verified 2026-12-06 via the Hugging Face API (`sha` field,
+# lastModified 2024-07-10) — a real commit, not a branch/tag.
+DEFAULT_DIFFUSERS_MODEL = "stabilityai/sdxl-turbo"
+DEFAULT_DIFFUSERS_REVISION = "71153311d3dbb46851df1931d3ca6e939de83304"
+
+# Weight-digest sentinel recorded in the image meta when the pinned
+# snapshot is not in the local HF cache (weights never downloaded on
+# this machine, or a fresh checkout). The forge run still succeeds —
+# the manifest is honest that no weight hash was available instead of
+# inventing one.
+WEIGHT_DIGEST_UNAVAILABLE = "unavailable"
+
+# Weight-file suffixes hashed into the digest. `.onnx_data` is the
+# weight payload behind an `.onnx` graph. Config/tokenizer JSON and
+# scheduler files are covered by the revision pin, not the digest.
+WEIGHT_FILE_SUFFIXES = frozenset({".safetensors", ".bin", ".pt", ".onnx", ".onnx_data"})
+
+
+def parse_diffusers_model_spec(spec: str) -> tuple[str, str | None]:
+    """Split a ``model[@revision]`` spec into ``(model_id, revision|None)``.
+
+    Model IDs never contain ``@``, so the last ``@`` is the separator.
+    A trailing ``@`` with nothing after it means "no revision given".
+    """
+    spec = (spec or "").strip()
+    if "@" in spec:
+        model_id, revision = spec.rsplit("@", 1)
+        return model_id.strip(), revision.strip() or None
+    return spec, None
+
+
+def resolve_diffusers_model() -> tuple[str, str]:
+    """Resolve ``(model_id, revision)`` for the Diffusers backend.
+
+    Precedence: ``LOCAL_DIFFUSERS_REVISION`` > the ``@revision`` suffix
+    of ``LOCAL_DIFFUSERS_MODEL`` > the pinned default revision. The
+    revision is always a concrete commit SHA in the default case, so a
+    changed upstream ``main`` can no longer change forge outputs.
+    """
+    model_spec = os.environ.get("LOCAL_DIFFUSERS_MODEL", DEFAULT_DIFFUSERS_MODEL)
+    model_id, spec_revision = parse_diffusers_model_spec(model_spec)
+    revision = (
+        os.environ.get("LOCAL_DIFFUSERS_REVISION", "").strip()
+        or spec_revision
+        or DEFAULT_DIFFUSERS_REVISION
+    )
+    return model_id or DEFAULT_DIFFUSERS_MODEL, revision
+
+
+def _hf_hub_cache_dir() -> Path:
+    """HF hub cache root, honouring huggingface_hub's own env knobs."""
+    override = os.environ.get("HF_HUB_CACHE", "").strip()
+    if override:
+        return Path(override)
+    home = os.environ.get("HF_HOME", "").strip()
+    if home:
+        return Path(home) / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def diffusers_snapshot_dir(model_id: str, revision: str) -> Path | None:
+    """Local HF cache snapshot dir for ``(model_id, revision)``, or None.
+
+    Layout: ``<hub>/models--<org>--<name>/snapshots/<revision>/``.
+    """
+    cache_name = "models--" + model_id.replace("/", "--")
+    snap = _hf_hub_cache_dir() / cache_name / "snapshots" / revision
+    return snap if snap.is_dir() else None
+
+
+def _weight_file_sha256(path: Path) -> str:
+    """SHA-256 of one cached weight file.
+
+    Prefers the HF blob metadata etag when the file is a symlink into
+    the hub cache's ``blobs/`` dir and its ``<blob>.json`` sidecar
+    carries a 64-hex etag (for LFS uploads that etag IS the blob
+    SHA-256) — the digest then costs no weight-byte reads. Otherwise
+    streams the file.
+    """
+    resolved = path.resolve()
+    if resolved.parent.name == "blobs":
+        meta_path = Path(str(resolved) + ".json")
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            etag = str(meta.get("etag", "")).strip().strip('"')
+            if len(etag) == 64 and all(c in "0123456789abcdef" for c in etag.lower()):
+                return etag.lower()
+        except (OSError, ValueError):
+            pass
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def compute_weight_digest(snapshot_dir: Path) -> str | None:
+    """Deterministic ``sha256:<hex>`` digest of a snapshot's weight files.
+
+    Hashes the sorted ``(relative path, per-file sha256)`` manifest, so
+    the digest changes iff a weight file's bytes (or the file set)
+    change. Returns None when the snapshot holds no weight files.
+    """
+    entries: list[tuple[str, str]] = []
+    for path in sorted(snapshot_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.suffix not in WEIGHT_FILE_SUFFIXES:
+            continue
+        entries.append((path.relative_to(snapshot_dir).as_posix(), _weight_file_sha256(path)))
+    if not entries:
+        return None
+    digest = hashlib.sha256()
+    for rel, file_sha in entries:
+        digest.update(f"{rel}\0{file_sha}\n".encode("utf-8"))
+    return f"sha256:{digest.hexdigest()}"
+
+
+def diffusers_weight_digest(model_id: str, revision: str) -> str:
+    """Weight digest for the pinned snapshot, or ``WEIGHT_DIGEST_UNAVAILABLE``.
+
+    No multi-GB download is ever attempted: the digest is computed from
+    the weights already in the local HF cache, and reports unavailable
+    when they are not there.
+    """
+    snap = diffusers_snapshot_dir(model_id, revision)
+    if snap is None:
+        return WEIGHT_DIGEST_UNAVAILABLE
+    return compute_weight_digest(snap) or WEIGHT_DIGEST_UNAVAILABLE
 
 
 def build_comfyui_workflow(
@@ -181,13 +317,22 @@ def generate_via_diffusers(
     cfg: float,
     seed: int,
     model_id: str,
+    revision: str | None = None,
 ) -> dict:
     import torch
     from diffusers import AutoPipelineForText2Image
 
+    # L2: the revision is always pinned — a bare model_id never floats
+    # on upstream `main`. Callers that resolved (model_id, revision)
+    # together pass both; a lone model_id resolves the configured pin.
+    if revision is None:
+        _, revision = resolve_diffusers_model()
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.float16 if device == "cuda" else torch.float32
-    pipe = AutoPipelineForText2Image.from_pretrained(model_id, torch_dtype=dtype)
+    pipe = AutoPipelineForText2Image.from_pretrained(
+        model_id, revision=revision, torch_dtype=dtype
+    )
     pipe = pipe.to(device)
     generator = torch.Generator(device=device).manual_seed(seed)
 
@@ -207,6 +352,8 @@ def generate_via_diffusers(
         "backend": "diffusers",
         "device": device,
         "model_id": model_id,
+        "model_revision": revision,
+        "weight_digest": diffusers_weight_digest(model_id, revision),
         "output_path": str(output_path),
         "seed": seed,
         "width": width,
@@ -231,7 +378,7 @@ def generate_sheet_image(
 
     comfy_url = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188")
     comfy_ckpt = os.environ.get("COMFYUI_CHECKPOINT", "sd_xl_base_1.0.safetensors")
-    diffusers_model = os.environ.get("LOCAL_DIFFUSERS_MODEL", "stabilityai/sdxl-turbo")
+    diffusers_model, diffusers_revision = resolve_diffusers_model()
 
     chosen = backend
     if chosen == "auto":
@@ -265,6 +412,7 @@ def generate_sheet_image(
             cfg=cfg,
             seed=final_seed,
             model_id=diffusers_model,
+            revision=diffusers_revision,
         )
     raise ValueError(f"Unsupported backend: {chosen}")
 
@@ -286,7 +434,7 @@ def run_self_test() -> dict:
         "status": "ok",
         "self_test": "passed",
         "backends": ["comfyui", "diffusers"],
-        "env_vars": ["COMFYUI_URL", "COMFYUI_CHECKPOINT", "LOCAL_DIFFUSERS_MODEL"],
+        "env_vars": ["COMFYUI_URL", "COMFYUI_CHECKPOINT", "LOCAL_DIFFUSERS_MODEL", "LOCAL_DIFFUSERS_REVISION"],
     }
 
 

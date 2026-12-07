@@ -377,6 +377,10 @@ def _generate_via_diffusers(
 ) -> dict:
     import local_image_backend
 
+    # L2: resolve (model_id, revision) once so the pin and the load
+    # agree; the backend records the resolved revision + weight digest
+    # in the meta, which generate_image passes through to the caller.
+    model_id, revision = local_image_backend.resolve_diffusers_model()
     res = local_image_backend.generate_via_diffusers(
         prompt=prompt,
         negative_prompt=negative_prompt,
@@ -386,9 +390,18 @@ def _generate_via_diffusers(
         steps=steps,
         cfg=cfg_guidance,
         seed=seed,
-        model_id=os.environ.get("LOCAL_DIFFUSERS_MODEL", "stabilityai/sdxl-turbo"),
+        model_id=model_id,
+        revision=revision,
     )
-    return {"backend": "diffusers", "model_id": res.get("model_id", ""), "seed": seed}
+    return {
+        "backend": "diffusers",
+        "model_id": res.get("model_id", ""),
+        "model_revision": res.get("model_revision", revision),
+        "weight_digest": res.get(
+            "weight_digest", local_image_backend.WEIGHT_DIGEST_UNAVAILABLE
+        ),
+        "seed": seed,
+    }
 
 
 def _procedural_image(
@@ -696,6 +709,17 @@ def forge_sprite_package(
             if fp.is_file() and fp.name != "pack_manifest.json"
         ],
     }
+    # L2: when the sheet came from the Diffusers backend, the pack
+    # manifest records the exact weights it was forged against
+    # (model + pinned revision + weight digest), so the run is
+    # reproducible against those weights. Other backends carry no
+    # model provenance keys, so their manifests are unchanged.
+    if any(k in gen for k in ("model_id", "model_revision", "weight_digest")):
+        manifest["image_model"] = {
+            k: gen[k]
+            for k in ("model_id", "model_revision", "weight_digest")
+            if k in gen
+        }
     # Manifest self-hash rule (M19): a manifest cannot record a hash of
     # itself — writing the entry changes the file being hashed, so the
     # recorded sha256 could never match the file on disk. The manifest's
@@ -1084,7 +1108,7 @@ def run_self_test() -> dict:
         "status": "ok",
         "self_test": "passed",
         "backends": ["comfyui", "api", "diffusers", "procedural"],
-        "env_vars": ["COMFYUI_URL", "COMFYUI_CHECKPOINT", "IMAGE_API_URL", "IMAGE_API_KEY", "IMAGE_API_MODEL", "LOCAL_DIFFUSERS_MODEL"],
+        "env_vars": ["COMFYUI_URL", "COMFYUI_CHECKPOINT", "IMAGE_API_URL", "IMAGE_API_KEY", "IMAGE_API_MODEL", "LOCAL_DIFFUSERS_MODEL", "LOCAL_DIFFUSERS_REVISION"],
     }
 
 

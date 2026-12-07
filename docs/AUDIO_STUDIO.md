@@ -74,6 +74,11 @@ COMFYUI_CHECKPOINT=sd_xl_base_1.0.safetensors
 # or
 IMAGE_BACKEND=diffusers
 LOCAL_DIFFUSERS_MODEL=stabilityai/sdxl-turbo
+# The Diffusers model is pinned to commit 71153311d3dbb46851df1931d3ca6e939de83304
+# (sdxl-turbo main head, live-verified 2026-12-06); override the pin with
+# LOCAL_DIFFUSERS_REVISION or a model@revision form of LOCAL_DIFFUSERS_MODEL.
+# Image meta records model_id + model_revision + weight_digest (sha256 over
+# the cached weights, or "unavailable" when the snapshot is not cached).
 ```
 
 Self-test: `python tools/local_image_backend.py --self-test`.
