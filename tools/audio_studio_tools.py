@@ -65,6 +65,7 @@ OLLAMA_HOST = _ollama_base_url()
 # ROOT is on sys.path by the time _ollama_base_url() returns, so this import
 # works the same way the lazy studio_service.foundry_config import below does.
 from studio_service.image_utils import db_to_linear, linear_to_db, write_wav_mono
+from studio_service.llm_json_schemas import CUE_SHEET_SCHEMA
 from studio_service.loudness import integrated_loudness
 from studio_service.path_sandbox import (
     MAX_INPUT_WAV_BYTES,  # noqa: F401  (re-exported: the R19 ingest cap)
@@ -188,10 +189,15 @@ def _cue_brief(brief: str) -> str:
         return brief[:8000]
 
 
-def _ollama_generate(model: str, prompt: str) -> str | None:
+def _ollama_generate(model: str, prompt: str, json_schema: dict | None = None) -> str | None:
     """Ollama /api/generate call with structured JSON + runtime options
     (M28/M29): same seed/num_ctx/num_predict/temperature/top_p as the
-    chat path, from the default config."""
+    chat path, from the default config. L1: when ``json_schema`` is
+    supplied, the full schema object is passed as Ollama ``format``
+    (Ollama accepts a schema object there, not just ``"json"``), so
+    the schema is enforced at the sampler; without one, the legacy
+    ``"json"`` format is kept. The M28 strict parse + ``_sanitize_cues``
+    stay as the second gate."""
     try:
         from studio_service.foundry_config import FoundryConfig
 
@@ -214,7 +220,7 @@ def _ollama_generate(model: str, prompt: str) -> str | None:
         {
             "model": model,
             "prompt": prompt,
-            "format": "json",
+            "format": json_schema if json_schema is not None else "json",
             "stream": False,
             "options": options,
         }
@@ -276,7 +282,7 @@ def generate_cue_sheet(arguments: dict) -> dict:
             f"Brief: {_cue_brief(brief)}. Source files: "
             + ", ".join(p.name for p in sorted(source_dir.glob("*.wav")))
         )
-        raw = _ollama_generate(model, prompt)
+        raw = _ollama_generate(model, prompt, json_schema=CUE_SHEET_SCHEMA)
         if raw:
             try:
                 cleaned = raw.strip().removeprefix("```json").removesuffix("```").strip()
