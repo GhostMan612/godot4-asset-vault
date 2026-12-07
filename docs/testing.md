@@ -17,7 +17,8 @@ TMPDIR=~/workspace/vault-load-scratch/tmp python3 -m unittest discover -s tests 
 ```
 
 All tests must pass before opening a PR. Report the count you ran
-(491 tests as of the Q8 merge; the count moves).
+(513 tests as of the Q8 merge — 491 on main at B3 plus the 22 new Q8
+harness tests; the count moves).
 
 ## The rerun harness
 
@@ -192,5 +193,6 @@ flake found quarantined per this runbook.
 - Runbook: this file, including the Known flakes register and the
   split-cited 24h SLA (Track 19).
 - 5 consecutive green runs recorded at
-  `docs/qa/runs/2026-12-06_3184783.json` — see the record for
-  per-run counts (491 tests per run). Status `pass`.
+  `docs/qa/runs/2026-12-07_696d21d.json` (written 2026-12-07T03:27:05Z,
+  6 Dec 2026 21:27 CST; the filename carries the UTC date) — 5 runs ×
+  513 tests, 0 failures, 0 flakes. Status `pass`.
