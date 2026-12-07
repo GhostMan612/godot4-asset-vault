@@ -168,6 +168,73 @@ class McpHttpNoKeyOpenTests(_LiveServerMixin, unittest.TestCase):
         self.assertEqual(payload["result"], {})
 
 
+class McpHttpSecurityHeadersTests(_LiveServerMixin, unittest.TestCase):
+    """A2: no stdlib Server banner, nosniff on every MCP --http
+    response — live server on an ephemeral loopback port (never
+    8790): /health (GET), /tools (GET), and POST /mcp (ping)."""
+
+    def _raw(self, method, path, headers=None, body=None):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=body,
+            headers=headers or {},
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.headers, exc.read()
+
+    def _assert_banner_and_nosniff(self, headers):
+        server = headers.get("Server")
+        self.assertIsNotNone(server, "no Server header on response")
+        self.assertNotIn("Python/", server)
+        self.assertNotIn("BaseHTTP", server)
+        self.assertEqual(server, mcp_server.SERVER_NAME)
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+
+    def test_health_has_suppressed_banner_and_nosniff(self):
+        code, headers, body = self._raw("GET", "/health")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body.decode("utf-8"))["status"], "ok")
+        self._assert_banner_and_nosniff(headers)
+
+    def test_tools_has_suppressed_banner_and_nosniff(self):
+        code, headers, body = self._raw(
+            "GET", "/tools", {"X-Vault-API-Key": TEST_KEY}
+        )
+        self.assertEqual(code, 200, body)
+        self.assertEqual(
+            len(json.loads(body.decode("utf-8"))["tools"]),
+            mcp_server.EXPECTED_TOOL_COUNT,
+        )
+        self._assert_banner_and_nosniff(headers)
+
+    def test_mcp_ping_has_suppressed_banner_and_nosniff(self):
+        code, headers, body = self._raw(
+            "POST",
+            "/mcp",
+            {"X-Vault-API-Key": TEST_KEY},
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8"),
+        )
+        self.assertEqual(code, 200, body)
+        self.assertEqual(
+            json.loads(body.decode("utf-8"))["result"], {}
+        )
+        self._assert_banner_and_nosniff(headers)
+
+    def test_error_json_has_suppressed_banner_and_nosniff(self):
+        code, headers, body = self._raw(
+            "GET", "/no-such-route", {"X-Vault-API-Key": TEST_KEY}
+        )
+        self.assertEqual(code, 404)
+        self.assertEqual(
+            json.loads(body.decode("utf-8"))["error"], "not_found"
+        )
+        self._assert_banner_and_nosniff(headers)
+
+
 class SessionTokenTests(unittest.TestCase):
     def tearDown(self):
         TOKEN_FILE.unlink(missing_ok=True)

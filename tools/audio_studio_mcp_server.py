@@ -214,6 +214,17 @@ class ForgeHTTPHandler(BaseHTTPRequestHandler):
     # when main() is bypassed, e.g. in tests).
     api_key: str = ""
 
+    def version_string(self) -> str:
+        # A2: suppress the stdlib Server banner — no Python version
+        # leaks on any response (the default is
+        # "BaseHTTP/0.6 Python/3.12.3"); the product name carries no
+        # runtime version.
+        return SERVER_NAME
+
+    def _send_security_headers(self) -> None:
+        # A2: X-Content-Type-Options: nosniff on every response.
+        self.send_header("X-Content-Type-Options", "nosniff")
+
     def _require_auth(self) -> bool:
         """Opt-in API key (R7, M3): same shape as the REST API
         (M21/R4) — ``X-Vault-API-Key: <key>`` or
@@ -242,6 +253,7 @@ class ForgeHTTPHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(raw)
 
