@@ -1,0 +1,11 @@
+# Normalize line endings to LF on checkout (Windows ⇄ Linux pair).
+* text=auto eol=lf
+
+# Binary assets: never convert line endings.
+*.png binary
+*.wav binary
+*.pdf binary
+*.zip binary
+
+# Godot shader sources are text (explicit, covered by the default above).
+*.gdshader text
