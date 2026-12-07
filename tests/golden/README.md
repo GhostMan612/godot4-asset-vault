@@ -18,6 +18,8 @@ python3 tools/regen_goldens.py --golden asset_budgets           # one set only
 | `shared_image_helpers.json` | `tests/test_shared_image_helpers.py` | Yes — re-captured from current production code on every run. |
 | `asset_budgets/` | PF1 (asset-budget linter, gated on D23 — not built here) | Yes — binary fixtures are generated from `asset_budgets/manifest.json`; edit the manifest, then regenerate. Never hand-edit the binaries. |
 | `forge_plan_cases.jsonl` | R23 golden tool-selection eval | **No** — a hand-written eval set, not re-capturable from code. The regenerate script deliberately leaves it alone. |
+| `mcp_tools_list.json` | B3 tools/list schema snapshot | Yes — re-captured from current server code (`tools/regen_goldens.py --golden mcp_tools_list`). |
+| `mcp_transcripts.jsonl` | B3 golden transcript replay | Yes — the six self-test calls replayed through `handle_message`, recorded with the forge-config env vars scrubbed (same regen command). |
 
 ## Notes
 

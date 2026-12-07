@@ -13,6 +13,7 @@ Regenerate one set only::
 
     python3 tools/regen_goldens.py --golden shared_image_helpers
     python3 tools/regen_goldens.py --golden asset_budgets
+    python3 tools/regen_goldens.py --golden mcp_tools_list
 
 What lives here:
 
@@ -30,6 +31,14 @@ What lives here:
 * ``tests/golden/forge_plan_cases.jsonl`` — the R23 golden eval set.
   It is a hand-written eval, NOT re-capturable from code, so this
   script deliberately leaves it alone.
+* ``tests/golden/mcp_tools_list.json`` + ``tests/golden/mcp_transcripts.jsonl``
+  — the B3 tools/list schema snapshot and the golden transcript replay
+  fixtures (``tests/test_mcp_tools_snapshot.py``). Re-captured from the
+  current server code on every run, with the forge-config env vars
+  scrubbed so the recording is the default-config recording (see
+  ``capture_mcp_tools_list``). A deliberate tool rename or schema
+  change is a one-command regenerate plus a diff a reviewer can read;
+  an accidental change fails the suite instead.
 
 Inputs are mirrored from ``tests/test_shared_image_helpers.py`` (the
 test file is the source of truth for the fixture inputs; the golden
@@ -71,6 +80,90 @@ GOLDEN_DIR = ROOT / "tests" / "golden"
 SHARED_GOLDEN_PATH = GOLDEN_DIR / "shared_image_helpers.json"
 BUDGET_DIR = GOLDEN_DIR / "asset_budgets"
 BUDGET_MANIFEST_PATH = BUDGET_DIR / "manifest.json"
+MCP_TOOLS_LIST_PATH = GOLDEN_DIR / "mcp_tools_list.json"
+MCP_TRANSCRIPTS_PATH = GOLDEN_DIR / "mcp_transcripts.jsonl"
+
+# --- B3: tools/list snapshot + transcript replay -----------------------
+# The six canned calls from the server's self-test, mirrored from
+# tests/test_mcp_tools_snapshot.py (the test file owns these inputs;
+# the two copies cross-check through the checked-in goldens).
+MCP_TRANSCRIPT_REQUESTS = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+    {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+    {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "forge_status", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "tcs_probe", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "no_such_tool", "arguments": {}}},
+]
+
+# Env vars that can change a recorded transcript response, mirrored
+# from tests/test_mcp_tools_snapshot.py::REPLAY_ENV_VARS. See the
+# comment there for why each name is on the list.
+MCP_REPLAY_ENV_VARS = [
+    "LOCAL_LLM_URL",
+    "LOCAL_LLM_MODEL",
+    "OLLAMA_NUM_CTX",
+    "OLLAMA_NUM_PREDICT",
+    "OLLAMA_SEED",
+    "OLLAMA_TEMPERATURE",
+    "OLLAMA_TOP_P",
+    "OLLAMA_KEEP_ALIVE",
+    "OLLAMA_MAX_BRIEF_CHARS",
+    "TCS_REPO_DIR",
+    "TCS_API_URL",
+    "TCS_DAW_HOST",
+    "TCS_DAW_PORT",
+    "COMFYUI_URL",
+    "IMAGE_BACKEND",
+    "VAULT_API_HOST",
+    "VAULT_API_PORT",
+    "VAULT_API_KEY",
+    "TCS_MCP_URL",
+]
+
+
+def capture_mcp_tools_list():
+    """Re-capture the B3 goldens from the current server code.
+
+    Returns {path -> bytes} for ``mcp_tools_list.json`` (the exact
+    ``_tool_listings()`` output) and ``mcp_transcripts.jsonl`` (one
+    ``{"request", "response"}`` object per line, the six self-test
+    calls replayed through ``handle_message``).
+
+    The forge-config env vars are scrubbed before the server module
+    is imported: ``FoundryConfig`` dataclass defaults are read from
+    the environment at import time, so recording under ambient env
+    would bake e.g. a developer's ``LOCAL_LLM_MODEL`` into the
+    golden. The scrubbed values are restored afterwards. Peer
+    liveness is the other input: the recording assumes nothing
+    listens on the default ports (all probes report offline) — the
+    same assumption the server's own ``--self-test`` makes.
+    """
+    import os
+
+    saved = {}
+    for name in MCP_REPLAY_ENV_VARS:
+        if name in os.environ:
+            saved[name] = os.environ.pop(name)
+    try:
+        import audio_studio_mcp_server as server
+
+        tools_list = {"tools": server._tool_listings()}
+        lines = []
+        for request in MCP_TRANSCRIPT_REQUESTS:
+            response = server.handle_message(request)
+            assert response is not None, f"no response for {request['method']}"
+            lines.append(
+                json.dumps(
+                    {"request": request, "response": response}, sort_keys=True
+                )
+            )
+        return {
+            MCP_TOOLS_LIST_PATH: _json_bytes(tools_list),
+            MCP_TRANSCRIPTS_PATH: ("\n".join(lines) + "\n").encode("utf-8"),
+        }
+    finally:
+        os.environ.update(saved)
 
 # --- Fixture inputs, mirrored from tests/test_shared_image_helpers.py ---
 # (see the module docstring: the test file owns these inputs).
@@ -310,6 +403,8 @@ def _capture_all(selected):
     if selected in ("all", "asset_budgets"):
         for name, blob in capture_asset_budgets().items():
             out[BUDGET_DIR / name] = blob
+    if selected in ("all", "mcp_tools_list"):
+        out.update(capture_mcp_tools_list())
     return out
 
 
@@ -322,7 +417,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--golden",
-        choices=["all", "shared_image_helpers", "asset_budgets"],
+        choices=["all", "shared_image_helpers", "asset_budgets", "mcp_tools_list"],
         default="all",
         help="which golden set to regenerate (default: all)",
     )
