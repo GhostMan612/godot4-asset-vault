@@ -1,0 +1,17 @@
+# Pre-commit hooks for godot4-asset-vault (G5).
+#
+# Opt-in locally: `pip install pre-commit && pre-commit install`.
+# No new dependency for the gate itself — the leak-scan hook runs the
+# in-repo stdlib scanner (tools/leak_scan.py), mirroring the
+# `gitleaks protect --staged` shape (scan staged files only) without a
+# gitleaks binary. The same script runs in CI as the forge-check
+# leak-scan step, so a secret blocked here is blocked there too.
+repos:
+  - repo: local
+    hooks:
+      - id: leak-scan
+        name: leak-scan (tools/leak_scan.py --staged)
+        entry: python3 tools/leak_scan.py --staged
+        language: system
+        stages: [pre-commit]
+        pass_filenames: false
