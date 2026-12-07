@@ -82,6 +82,7 @@ from pathlib import Path
 # ``%LOCALAPPDATA%`` (or a caller-chosen dir) instead of the bundle dir.
 VAULT_ROOT_ENV = "VAULT_ROOT"
 VAULT_OUTPUT_DIR_ENV = "VAULT_OUTPUT_DIR"
+VAULT_READ_ALLOWLIST_ENV = "VAULT_READ_ALLOWLIST"
 
 
 def resolve_vault_root(fallback: str | Path) -> Path:
@@ -264,6 +265,56 @@ def sandboxed_path(value: str | Path, root: str | Path) -> Path:
     if not candidate.is_relative_to(root_resolved):
         raise ValueError(f"Blocked path outside vault root {root_resolved}: {value!r}")
     return candidate
+
+
+def read_allowlist() -> tuple[Path, ...]:
+    """Directories outside the vault root that read tools may access (M4 / R6).
+
+    From ``VAULT_READ_ALLOWLIST`` (``os.pathsep``-separated absolute
+    paths). Defaults to EMPTY — no outside directory is allowed until
+    Glenn adds one. Decision D7 (is there any legitimate outside-vault
+    cue dir?) is still open; an empty allowlist is the hard-jail
+    default, not a decision. Only absolute entries are honoured;
+    relative entries are ignored.
+    """
+    out: list[Path] = []
+    for entry in os.environ.get(VAULT_READ_ALLOWLIST_ENV, "").split(os.pathsep):
+        entry = entry.strip()
+        if not entry:
+            continue
+        p = Path(entry)
+        if p.is_absolute():
+            out.append(p.resolve())
+    return tuple(out)
+
+
+def sandboxed_read_path(
+    value: str | Path,
+    root: str | Path,
+    allowlist: tuple[Path, ...] | None = None,
+) -> Path:
+    """Resolve a caller-supplied READ path (M4 / R6).
+
+    Same resolution as :func:`sandboxed_path` — relative values resolve
+    against ``root``, absolute values are honoured, ``..`` escapes and
+    symlinks pointing outside are collapsed by ``Path.resolve()`` —
+    but a read path is additionally allowed when it sits under a
+    directory on the read allowlist (see :func:`read_allowlist`).
+    ``allowlist=None`` reads it from the environment; pass an explicit
+    tuple (possibly empty) to override it. Write paths must keep using
+    :func:`sandboxed_path` — the allowlist never applies to writes.
+    """
+    root_resolved = Path(root).resolve()
+    path = Path(str(value))
+    candidate = (root_resolved / path).resolve() if not path.is_absolute() else path.resolve()
+    if candidate.is_relative_to(root_resolved):
+        return candidate
+    if allowlist is None:
+        allowlist = read_allowlist()
+    for base in allowlist:
+        if candidate.is_relative_to(base):
+            return candidate
+    raise ValueError(f"Blocked read path outside vault root {root_resolved}: {value!r}")
 
 
 def sandboxed_output(value: str | Path | None, default_rel: str, root: str | Path) -> Path:

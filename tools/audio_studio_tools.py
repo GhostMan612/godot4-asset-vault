@@ -76,6 +76,7 @@ from studio_service.path_sandbox import (
     clamp_dimension,
     clamp_sfx_duration,
     sandboxed_path,
+    sandboxed_read_path,
 )
 
 
@@ -261,7 +262,12 @@ def list_backends(arguments: dict) -> dict:
 def generate_cue_sheet(arguments: dict) -> dict:
     brief = str(arguments["brief"])
     pack = str(arguments.get("pack", "vault"))
-    source_dir = ROOT / str(arguments.get("source_dir", "tacplanshooter/audio/sfx"))
+    # R6 (M4): the read path goes through the same jail as the write
+    # paths — a ".." escape or an absolute outside dir raises
+    # ValueError before any glob or LLM prompt sees the filenames.
+    source_dir = sandboxed_read_path(
+        str(arguments.get("source_dir", "tacplanshooter/audio/sfx")), ROOT
+    )
     output_dir = str(arguments.get("output_dir", f"{pack}/audio/packed"))
     use_llm = bool(arguments.get("use_llm", True))
     model = str(arguments.get("model", "qwen3.5:4b"))
@@ -310,7 +316,7 @@ def generate_cue_sheet(arguments: dict) -> dict:
 
     sheet = {
         "pack": pack,
-        "source_dir": str(source_dir.relative_to(ROOT)),
+        "source_dir": _display_path(source_dir),
         "output_dir": output_dir,
         "buses": [
             {"name": "Music", "send": "Master", "volume_db": -6.0},
@@ -371,7 +377,10 @@ def synthesize_sfx(arguments: dict) -> dict:
 
 
 def master_audio(arguments: dict) -> dict:
-    source = ROOT / str(arguments["source_path"])
+    # R6 (M4): the read path goes through the jail — a ".." escape or
+    # an absolute outside path raises ValueError before _read_wav
+    # touches any bytes.
+    source = sandboxed_read_path(str(arguments["source_path"]), ROOT)
     out_path = sandboxed_path(str(arguments["out_path"]), ROOT)
     target_peak_db = float(arguments.get("target_peak_db", -1.5))
     soft_clip = bool(arguments.get("soft_clip", True))
