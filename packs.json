@@ -84,9 +84,9 @@
       "version": "1.0.0",
       "path": "vendor",
       "description": "Vendored third-party packs: CC0 top-down art (superpowers asset packs, 0x72 DungeonTileset II), tactical fonts, and CC0 PBR materials (Poly Haven, ambientCG). 60% of the tree by file count.",
-      "files": 559,
-      "bytes": 88173062,
-      "sha256": "3d290dbb31e1d02e000a07715c4be409caf6855412731c673fe56c0557820af1",
+      "files": 560,
+      "bytes": 88184420,
+      "sha256": "fe741115f4f640c40191f0c59e24a34a6574fb25c87ecd65a1ebf39cc55b6230",
       "provenance": "CC0 1.0 throughout (verified vendor packs); PBR per-material record in vendor/pbr_manifest.json; pack licenses in THIRD_PARTY_LICENSES.md.",
       "provenance_ref": "THIRD_PARTY_LICENSES.md, vendor/pbr_manifest.json, ASSET_MANIFEST.json",
       "regenerate": [

@@ -20,6 +20,13 @@ Destructive behaviour is gated behind ``--force``:
 * ``--force``: real sync. ``shutil.rmtree(dest)`` runs only in this mode,
   only for a destination that exists, and only for a destination inside
   ``vendor/``.
+* ``--force`` also rewrites ``THIRD_PARTY_LICENSES.md`` — but only the
+  generated pack-table region between ``<!-- SYNC_PACK_TABLE_START -->``
+  and ``<!-- SYNC_PACK_TABLE_END -->``. The hand-maintained sections
+  (pack intro, CC0 PBR, OFL Fonts, Audio Cues) are preserved verbatim;
+  a legacy manifest without the markers gets the block inserted after
+  its title line. A record with a blank, UNKNOWN, or NOASSERTION license
+  fails the run before anything is written (S5).
 
 ``--dry-run`` and ``--force`` are mutually exclusive. There is no flag
 combination that deletes anything by accident: a bare
@@ -43,6 +50,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VENDOR_DIR = ROOT / "vendor"
+
+
+# Markers delimiting the region of THIRD_PARTY_LICENSES.md that this tool
+# owns. Everything outside the markers is hand-maintained (the pack intro,
+# the CC0 PBR section, the OFL Fonts section, the Audio Cues section) and is
+# never touched by a --force run: the generator replaces only the marked
+# region in place. S5: the old writer wholesale-overwrote the manifest,
+# which would have wiped the three hand-maintained sections on the first
+# --force run.
+GENERATED_TABLE_START = "<!-- SYNC_PACK_TABLE_START -->"
+GENERATED_TABLE_END = "<!-- SYNC_PACK_TABLE_END -->"
+
+# Licenses the generator will never emit. A record carrying one of these
+# means the sync spec is wrong (or a pack arrived unlicensed) -- fail
+# before writing anything instead of emitting an UNKNOWN row that a
+# downstream license gate would then have to catch. S5.
+FORBIDDEN_LICENSES = frozenset({"", "UNKNOWN", "NOASSERTION"})
 
 
 @dataclass
@@ -207,9 +231,9 @@ def sync_repo(spec: MirrorSpec, dry_run: bool = False) -> dict:
     }
 
 
-def write_licenses_and_manifest(records: list[dict], dry_run: bool = False) -> None:
+def _generated_table_block(records: list[dict]) -> list[str]:
     lines = [
-        "# Third-Party Asset Licenses",
+        GENERATED_TABLE_START,
         "",
         f"Generated: `{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}` by `tools/sync_external_vault.py`.",
         "",
@@ -221,14 +245,59 @@ def write_licenses_and_manifest(records: list[dict], dry_run: bool = False) -> N
             f"| {r['name']} | `{r['group']}` | {r['license']} | `{r['path']}` | {r['url']} | `{r['commit']}` |"
         )
     lines.append("")
-    md_text = "\n".join(lines)
+    lines.append(GENERATED_TABLE_END)
+    return lines
+
+
+def _validate_records(records: list[dict]) -> None:
+    for r in records:
+        license_name = str(r.get("license") or "").strip()
+        if license_name in FORBIDDEN_LICENSES:
+            raise ValueError(
+                f"Refusing to write manifest: pack {r.get('name')!r} has no usable license "
+                f"({license_name or 'blank'}). Fix the MirrorSpec license_name instead of "
+                "emitting an UNKNOWN row."
+            )
+
+
+def write_licenses_and_manifest(records: list[dict], dry_run: bool = False) -> None:
+    _validate_records(records)
+    block = _generated_table_block(records)
     manifest_text = json.dumps({"synced_at": datetime.now(timezone.utc).isoformat(), "packs": records}, indent=2) + "\n"
 
     if dry_run:
         print(f"[dry-run] Would write THIRD_PARTY_LICENSES.md ({len(records)} entries) and vendor/vendor_manifest.json")
         return
 
-    (ROOT / "THIRD_PARTY_LICENSES.md").write_text(md_text, encoding="utf-8")
+    manifest_path = ROOT / "THIRD_PARTY_LICENSES.md"
+    if manifest_path.exists():
+        existing = manifest_path.read_text(encoding="utf-8")
+        lines = existing.split("\n")
+        if GENERATED_TABLE_START in lines and GENERATED_TABLE_END in lines:
+            start = lines.index(GENERATED_TABLE_START)
+            end = lines.index(GENERATED_TABLE_END)
+            if end < start:
+                raise ValueError(
+                    f"Refusing to write manifest: {GENERATED_TABLE_END} appears before "
+                    f"{GENERATED_TABLE_START} in {manifest_path} (corrupt markers)."
+                )
+            new_lines = lines[:start] + block + lines[end + 1:]
+            md_text = "\n".join(new_lines)
+        else:
+            # Legacy manifest with no generated region: insert the block
+            # directly after the title line, preserving every other line
+            # byte-for-byte. The generator never rewrites hand content.
+            if not lines or not lines[0].startswith("# "):
+                raise ValueError(
+                    f"Refusing to write manifest: existing {manifest_path} has no "
+                    "generated-table markers and no '# ...' title line to anchor the insert."
+                )
+            new_lines = [lines[0], ""] + block + lines[1:]
+            md_text = "\n".join(new_lines)
+    else:
+        md_text = "\n".join(["# Third-Party Asset Licenses", ""] + block) + "\n"
+
+    manifest_path.write_text(md_text, encoding="utf-8")
     VENDOR_DIR.mkdir(parents=True, exist_ok=True)
     (VENDOR_DIR / "vendor_manifest.json").write_text(manifest_text, encoding="utf-8")
 
