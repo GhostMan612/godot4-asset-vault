@@ -1,0 +1,122 @@
+# DRAFT — godot4-asset-vault benchmark CI job (R2, perf/benchmark-harness)
+#
+# This file is a DRAFT delivered alongside PR "perf(harness): stdlib
+# benchmark harness + QA-M15 results JSON (R2)". It is NOT in the repo:
+# the GitHub token available on the build VM cannot touch
+# .github/workflows/*, so Glenn applies this file via the browser
+# (copy to .github/workflows/benchmark.yml).
+#
+# What it does:
+# - Runs the stdlib unittest benchmark harness (no pytest, no
+#   pytest-benchmark — the pytest-benchmark acceptance is deferred to
+#   test-runner decision D12, which belongs to Glenn).
+# - Runs the harness end to end and uploads the QA-M15 results JSON
+#   (docs/qa/runs/<date>_<sha>.json) as a build artifact.
+# - PR gate: median-of-3 regression > 20% vs the committed baselines
+#   fails the job (Pack 9 §9.2; the book's unreconciled threshold
+#   spread 15%/20%/20-25% is recorded here as 20% PR gate, 15%
+#   nightly-trend alert).
+#
+# Timeout caps (Pack 3 §3.2 analog): the full forge leg is minutes-scale
+# (33.35 s profiled baseline, 106.93 s self-test single run on the audit
+# VM), so the job cap is 30 minutes and the harness step cap is 15.
+# Each cap is ~3-6x the measured runtime, so a green run never trips one.
+
+name: Benchmark harness
+
+on:
+  pull_request:
+    paths:
+      - 'studio_service/benchmark.py'
+      - 'studio_service/loudness.py'
+      - 'studio_service/android_apk_bundle.py'
+      - 'studio_service/forge_pipeline.py'
+      - 'studio_service/foundry_config.py'
+      - 'tools/run_benchmarks.py'
+      - 'tools/verify_assets.py'
+      - 'tests/test_benchmark_harness.py'
+  push:
+    branches: [main]
+    paths:
+      - 'studio_service/benchmark.py'
+      - 'studio_service/loudness.py'
+      - 'studio_service/android_apk_bundle.py'
+      - 'studio_service/forge_pipeline.py'
+      - 'studio_service/foundry_config.py'
+      - 'tools/run_benchmarks.py'
+      - 'tools/verify_assets.py'
+      - 'tests/test_benchmark_harness.py'
+  schedule:
+    # Nightly trend run: same harness, 15% alert threshold (see below).
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python3 -m pip install --no-cache-dir -r requirements.txt
+
+      - name: Run benchmark harness tests
+        run: python3 -m unittest tests.test_benchmark_harness -v
+
+      - name: Run benchmark harness (median-of-3)
+        timeout-minutes: 15
+        run: python3 tools/run_benchmarks.py --reps 3 --forge-reps 1
+
+      - name: Check for regressions vs committed baselines
+        # PR gate: any benchmark median > 20% above its committed
+        # baseline fails. Nightly (schedule) runs use a 15% alert
+        # threshold instead: the same script with --threshold 15.
+        # The compare script is intentionally tiny and stdlib-only so
+        # it runs wherever the harness runs; it reads the results JSON
+        # the previous step just wrote and its own "baselines" block.
+        run: |
+          python3 - <<'PY'
+          import glob
+          import json
+          import sys
+
+          threshold = 15.0 if "${{ github.event_name }}" == "schedule" else 20.0
+          paths = sorted(glob.glob("docs/qa/runs/*.json"))
+          if not paths:
+              print("no results JSON found under docs/qa/runs/")
+              sys.exit(1)
+          results = json.load(open(paths[-1]))
+          failures = []
+          for name, m in results["measurements"].items():
+              baseline_key = f"{name}_s"
+              baseline = results["baselines"].get(baseline_key)
+              if baseline is None or m.get("median_s") is None:
+                  continue
+              delta_pct = (m["median_s"] - baseline) / baseline * 100.0
+              print(f"{name}: median {m['median_s']}s vs baseline {baseline}s ({delta_pct:+.1f}%)")
+              if delta_pct > threshold:
+                  failures.append(f"{name}: +{delta_pct:.1f}% over baseline (gate {threshold:.0f}%)")
+          if failures:
+              print("REGRESSIONS:")
+              for f in failures:
+                  print(f"  {f}")
+              sys.exit(1)
+          print(f"no benchmark regressed more than {threshold:.0f}% vs baselines")
+          PY
+
+      - name: Upload results JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results-${{ github.sha }}
+          path: docs/qa/runs/*.json
+          retention-days: 30

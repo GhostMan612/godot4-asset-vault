@@ -1,0 +1,85 @@
+# =============================================================================
+# godot4-asset-vault — .dockerignore for Dockerfile.forge (K2 draft, Track 9)
+# =============================================================================
+# DRAFT FILE — pairs with ~/workspace/your_files/Dockerfile.forge. Placement
+# at the repo root (as `.dockerignore`) is Glenn's call, alongside the
+# Dockerfile itself.
+#
+# Purpose: keep secrets, scratch, output, and non-runtime bulk OUT of the
+# build context — defense in depth on top of the Dockerfile's minimal
+# COPY set (K2: the image must contain no .env, no *.db, no .git; verify
+# with `docker history` + a file listing after the first build).
+#
+# NOTE: this file governs the build CONTEXT, not the runtime COPY set.
+# The forge stage COPYs only tools/ studio_service/ requirements.txt
+# packs.json vendor/; the godot-runner stage COPYs the project tree the
+# import needs (project.godot, addons/, audio/, showcase/, themes/,
+# tools/, manifests) — the exclusions below still apply to that stage,
+# so the import sees the real project without scratch or output.
+
+# --- Version control / repo metadata (never in an image) ---
+.git
+.gitignore
+.gitattributes
+
+# --- Secrets and credentials (never baked in; VAULT_API_KEY is env-only
+# at run time; the R7 per-session token file lives in generated_bundles/
+# at runtime, which is a volume, never a layer) ---
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.p12
+*.pfx
+*secret*
+*credentials*
+
+# --- Output and runtime state (generated_bundles/ is the /data volume,
+# never a layer; the R29 jobs.db WAL registry lives there too) ---
+generated_bundles/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# --- Godot import cache / scratch (rebuilt by --import; the PF3 gate
+# runs in a throwaway checkout and must not commit these) ---
+.godot/
+*.import.bak
+
+# --- Python / venv / caches ---
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# --- Docs and tests (the forge reads no docs at runtime; audit the
+# read set in the PR before landing) ---
+docs/
+tests/
+*.md
+
+# --- CI / repo tooling (not runtime) ---
+.github/
+
+# --- Local editor / OS scratch ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- This draft's own siblings (the build context is the repo root;
+# the Dockerfile is passed with -f, so it is not needed in context) ---
+Dockerfile.forge
+.dockerignore.forge
