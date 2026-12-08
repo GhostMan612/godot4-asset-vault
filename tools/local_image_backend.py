@@ -7,9 +7,11 @@ import argparse
 import hashlib
 import json
 import os
+from collections import OrderedDict
 from pathlib import Path
 import random
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -185,6 +187,226 @@ def diffusers_weight_digest(model_id: str, revision: str) -> str:
     return compute_weight_digest(snap) or WEIGHT_DIGEST_UNAVAILABLE
 
 
+# ---------------------------------------------------------------------------
+# REA pass 2, Diffusers §2.4 — vault-native pipeline cache (P1), explicit
+# install via snapshot_download (P2), memory offload ladder (P6), OOM /
+# install / config error classification (P11). Confirms pass-1 InvokeAI
+# I3: Diffusers ships NO in-memory pipeline cache — every from_pretrained
+# constructs a fresh pipeline — so the cache must be vault code. All
+# Diffusers/hub calls below are public API; nothing is copied from
+# upstream. huggingface_hub is already a transitive dependency of
+# diffusers (setup.py pins huggingface-hub>=1.32.0,<3.0).
+# ---------------------------------------------------------------------------
+
+# Offload rungs, cheapest first: whole pipeline on device, then
+# model-level CPU offload, then leaf-level sequential offload (P6).
+OFFLOAD_RUNGS = ("none", "model", "sequential")
+
+# Default cache budget: 8 GiB of resident pipeline weights. Override
+# with LOCAL_DIFFUSERS_CACHE_BYTES (bytes, int).
+DEFAULT_PIPELINE_CACHE_BYTES = 8 * 1024**3
+
+_PIPELINE_CACHE: OrderedDict = OrderedDict()
+_PIPELINE_CACHE_SIZES: dict = {}
+_PIPELINE_CACHE_BYTES = 0
+_PIPELINE_CACHE_LOCK = threading.Lock()
+
+
+def pipeline_cache_budget_bytes() -> int:
+    """Cache byte budget from ``LOCAL_DIFFUSERS_CACHE_BYTES`` or default."""
+    raw = os.environ.get("LOCAL_DIFFUSERS_CACHE_BYTES", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return DEFAULT_PIPELINE_CACHE_BYTES
+
+
+def pipeline_cache_info() -> dict:
+    """Snapshot of the pipeline cache (entries, bytes, keys)."""
+    with _PIPELINE_CACHE_LOCK:
+        return {
+            "entries": len(_PIPELINE_CACHE),
+            "bytes": _PIPELINE_CACHE_BYTES,
+            "keys": [list(key) for key in _PIPELINE_CACHE.keys()],
+        }
+
+
+def clear_pipeline_cache() -> None:
+    """Empty the pipeline cache (tests; shutdown)."""
+    global _PIPELINE_CACHE_BYTES
+    with _PIPELINE_CACHE_LOCK:
+        _PIPELINE_CACHE.clear()
+        _PIPELINE_CACHE_SIZES.clear()
+        _PIPELINE_CACHE_BYTES = 0
+
+
+def _snapshot_weight_bytes(model_id: str, revision: str) -> int:
+    """Weight bytes in the cached snapshot, or 0 when not cached.
+
+    Unknown size counts as 0 — the entry is still cached, it just does
+    not consume budget until its snapshot exists on disk.
+    """
+    snap = diffusers_snapshot_dir(model_id, revision)
+    if snap is None:
+        return 0
+    total = 0
+    for path in snap.rglob("*"):
+        if path.is_file() and path.suffix in WEIGHT_FILE_SUFFIXES:
+            try:
+                total += path.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _pipeline_cache_key(model_id: str, revision: str, dtype, device: str, offload_rung: str) -> tuple:
+    # The offload rung is part of the key: offload hooks live on the
+    # instance (P1), so a cached pipeline must never be handed to a
+    # caller expecting a different offload configuration — and a cached
+    # instance is never mutated after fill time.
+    return (model_id, revision, str(dtype), device, offload_rung)
+
+
+def _evict_pipeline(model_id: str, revision: str, dtype, device: str, offload_rung: str) -> None:
+    """Drop one cache entry (failed load/generate must never be reused)."""
+    global _PIPELINE_CACHE_BYTES
+    key = _pipeline_cache_key(model_id, revision, dtype, device, offload_rung)
+    with _PIPELINE_CACHE_LOCK:
+        if key in _PIPELINE_CACHE:
+            del _PIPELINE_CACHE[key]
+            _PIPELINE_CACHE_BYTES -= _PIPELINE_CACHE_SIZES.pop(key, 0)
+
+
+def _load_pipeline(model_id: str, revision: str, dtype, device: str, offload_rung: str):
+    """Load one pipeline and fix its offload configuration at fill time.
+
+    ``variant="fp16"`` + ``use_safetensors=True`` + ``dtype={...}``
+    (P4/P5) replace the deprecated bare ``torch_dtype`` call: the load
+    now fails loudly if the fp16 safetensors variant is missing instead
+    of silently loading fp32 weights and casting. The fp16 variant is
+    requested on CUDA only — the CPU path keeps fp32 weights.
+    """
+    from diffusers import AutoPipelineForText2Image
+
+    kwargs: dict = {
+        "revision": revision,
+        "use_safetensors": True,
+        "dtype": {"default": dtype},
+    }
+    if device == "cuda":
+        kwargs["variant"] = "fp16"
+    pipe = AutoPipelineForText2Image.from_pretrained(model_id, **kwargs)
+    pipe = pipe.to(device)
+    if offload_rung == "model":
+        pipe.enable_model_cpu_offload()
+    elif offload_rung == "sequential":
+        pipe.enable_sequential_cpu_offload()
+    return pipe
+
+
+def get_cached_pipeline(model_id: str, revision: str, dtype, device: str, offload_rung: str):
+    """Return ``(pipeline, cache_hit)`` for the key, loading on a miss.
+
+    LRU eviction under the byte budget; the size of a newly loaded
+    pipeline is its cached snapshot's weight bytes (0 when the snapshot
+    is not on disk yet). An entry larger than the whole budget still
+    loads — it evicts everything else and stands alone.
+    """
+    key = _pipeline_cache_key(model_id, revision, dtype, device, offload_rung)
+    with _PIPELINE_CACHE_LOCK:
+        pipe = _PIPELINE_CACHE.get(key)
+        if pipe is not None:
+            _PIPELINE_CACHE.move_to_end(key)
+            return pipe, True
+    pipe = _load_pipeline(model_id, revision, dtype, device, offload_rung)
+    size = _snapshot_weight_bytes(model_id, revision)
+    global _PIPELINE_CACHE_BYTES
+    with _PIPELINE_CACHE_LOCK:
+        existing = _PIPELINE_CACHE.get(key)
+        if existing is not None:
+            _PIPELINE_CACHE.move_to_end(key)
+            return existing, True
+        budget = pipeline_cache_budget_bytes()
+        while _PIPELINE_CACHE and _PIPELINE_CACHE_BYTES + size > budget:
+            old_key, _ = _PIPELINE_CACHE.popitem(last=False)
+            _PIPELINE_CACHE_BYTES -= _PIPELINE_CACHE_SIZES.pop(old_key, 0)
+        _PIPELINE_CACHE[key] = pipe
+        _PIPELINE_CACHE_SIZES[key] = size
+        _PIPELINE_CACHE_BYTES += size
+        return pipe, False
+
+
+def classify_diffusers_error(exc: BaseException) -> str:
+    """Classify a Diffusers load/generate failure (P11 — absent upstream).
+
+    Diffusers has zero OutOfMemoryError handling anywhere on the load
+    or generate path, so the vault classifies itself: ``"oom"`` (retry
+    at the next offload rung), ``"install_incomplete"`` (run the P2
+    install step), ``"config"`` (bad variant name etc.), ``"unknown"``.
+    torch.OutOfMemoryError subclasses RuntimeError, so the check is by
+    class name + message, not by importing torch.
+    """
+    name = type(exc).__name__
+    msg = str(exc).lower()
+    if name == "OutOfMemoryError" or "out of memory" in msg:
+        return "oom"
+    if isinstance(exc, ValueError):
+        return "config"
+    if isinstance(exc, (FileNotFoundError, EnvironmentError)):
+        return "install_incomplete"
+    if "not found" in msg or "no such file" in msg or "missing" in msg:
+        return "install_incomplete"
+    return "unknown"
+
+
+def install_diffusers_model(model_id: str, revision: str | None = None) -> dict:
+    """Explicitly install ``(model_id, revision)`` via snapshot_download (P2).
+
+    Resume, integrity (etag/sha256, LFS sha256), and atomic publish
+    come free from huggingface_hub; the vault adds only the install
+    status + its own weight-digest verification over the exact weight
+    set the load will use. A snapshot already on disk with a digest is
+    reported ``already_installed`` without any network. Returns a
+    status dict; never raises for a missing snapshot — callers check
+    ``status``.
+    """
+    if revision is None:
+        _, revision = resolve_diffusers_model()
+    snap = diffusers_snapshot_dir(model_id, revision)
+    if snap is not None:
+        digest = compute_weight_digest(snap)
+        if digest is not None:
+            return {
+                "status": "already_installed",
+                "model_id": model_id,
+                "revision": revision,
+                "snapshot_dir": str(snap),
+                "weight_digest": digest,
+            }
+    from huggingface_hub import snapshot_download
+
+    path = snapshot_download(repo_id=model_id, revision=revision)
+    snap = Path(path)
+    digest = compute_weight_digest(snap)
+    if digest is None:
+        return {
+            "status": "incomplete",
+            "model_id": model_id,
+            "revision": revision,
+            "snapshot_dir": str(snap),
+            "weight_digest": WEIGHT_DIGEST_UNAVAILABLE,
+        }
+    return {
+        "status": "installed",
+        "model_id": model_id,
+        "revision": revision,
+        "snapshot_dir": str(snap),
+        "weight_digest": digest,
+    }
+
+
 def build_comfyui_workflow(
     prompt: str,
     negative_prompt: str,
@@ -318,9 +540,20 @@ def generate_via_diffusers(
     seed: int,
     model_id: str,
     revision: str | None = None,
+    offload_rung: str | None = None,
+    use_cache: bool = True,
 ) -> dict:
+    """Generate one image via Diffusers, reusing a cached pipeline (P1).
+
+    ``offload_rung`` (default ``"none"``, or ``LOCAL_DIFFUSERS_OFFLOAD``)
+    picks the starting rung of the P6 ladder; on an OOM-classified
+    failure (P11) the call retries at the next rung — ``none`` →
+    ``model`` → ``sequential`` — with a fresh generator each attempt so
+    a retry reproduces the same latents. A failed attempt's cache entry
+    is evicted, never reused. Meta gains ``offload_rung`` and
+    ``cache_hit``; every key the old call returned is unchanged.
+    """
     import torch
-    from diffusers import AutoPipelineForText2Image
 
     # L2: the revision is always pinned — a bare model_id never floats
     # on upstream `main`. Callers that resolved (model_id, revision)
@@ -330,21 +563,38 @@ def generate_via_diffusers(
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.float16 if device == "cuda" else torch.float32
-    pipe = AutoPipelineForText2Image.from_pretrained(
-        model_id, revision=revision, torch_dtype=dtype
-    )
-    pipe = pipe.to(device)
-    generator = torch.Generator(device=device).manual_seed(seed)
+    rung = (offload_rung or os.environ.get("LOCAL_DIFFUSERS_OFFLOAD", "none")).strip().lower()
+    if rung not in OFFLOAD_RUNGS:
+        raise ValueError(f"Unknown offload rung: {rung!r} (expected one of {OFFLOAD_RUNGS})")
 
-    result = pipe(
-        prompt=prompt,
-        negative_prompt=negative_prompt,
-        width=width,
-        height=height,
-        num_inference_steps=steps,
-        guidance_scale=cfg,
-        generator=generator,
-    )
+    last_error: BaseException | None = None
+    for attempt_rung in OFFLOAD_RUNGS[OFFLOAD_RUNGS.index(rung):]:
+        try:
+            if use_cache:
+                pipe, cache_hit = get_cached_pipeline(model_id, revision, dtype, device, attempt_rung)
+            else:
+                pipe = _load_pipeline(model_id, revision, dtype, device, attempt_rung)
+                cache_hit = False
+            generator = torch.Generator(device=device).manual_seed(seed)
+            result = pipe(
+                prompt=prompt,
+                negative_prompt=negative_prompt,
+                width=width,
+                height=height,
+                num_inference_steps=steps,
+                guidance_scale=cfg,
+                generator=generator,
+            )
+            break
+        except Exception as exc:  # noqa: BLE001 — classified below, then re-raised
+            if classify_diffusers_error(exc) == "oom" and attempt_rung != OFFLOAD_RUNGS[-1]:
+                _evict_pipeline(model_id, revision, dtype, device, attempt_rung)
+                last_error = exc
+                continue
+            raise
+    else:  # every rung OOMed
+        raise last_error  # type: ignore[misc]
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     result.images[0].save(output_path)
     return {
@@ -358,6 +608,8 @@ def generate_via_diffusers(
         "seed": seed,
         "width": width,
         "height": height,
+        "offload_rung": attempt_rung,
+        "cache_hit": cache_hit,
     }
 
 
