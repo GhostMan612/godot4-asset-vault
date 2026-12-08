@@ -404,6 +404,58 @@ def _generate_via_diffusers(
     }
 
 
+# ---------------------------------------------------------------------------
+# REA pass 2, Material Maker §2.6 P3 — deterministic hash-random core.
+# Ported to NumPy from RodZill4/material-maker
+# (addons/material_maker/shader_functions.tres, 57 lines), MIT, © 2018-present
+# Rodolphe Suescun and contributors, pinned commit
+# 8ab66fa760e241a125cfcacf54a204778d349f51 (HEAD 2026-12-05, ahead of
+# release 1.8). The GLSL original is lifted verbatim alongside at
+# studio_service/material_maker_shader_functions.glsl; see
+# THIRD_PARTY_LICENSES.md. The port is exact: GLSL fract(x) == x - floor(x)
+# == np.mod(x, 1.0), and GLSL mod(dot, 3.14) == np.mod(dot, 3.14), so the
+# NumPy values match the shader values bit-for-bit in float64. Each value
+# is a pure function of (seed, position) — no RNG state, tileable,
+# reproducible — which is why _procedural_image uses it instead of an
+# rng stream whose output depends on call order.
+# ---------------------------------------------------------------------------
+
+def _mm_hash(dot) -> np.ndarray:
+    """fract(cos(mod(dot, 3.14)) * 43758.5) — the shared hash step."""
+    return np.mod(np.cos(np.mod(dot, 3.14)) * 43758.5, 1.0)
+
+
+def mm_rand(x, y):
+    """Material Maker ``rand(vec2)``: one hash of the 2-D position."""
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    return _mm_hash(x * 13.9898 + y * 8.141)
+
+
+def mm_rand3(x, y) -> np.ndarray:
+    """Material Maker ``rand3(vec2)``: three hashes, shape ``(..., 3)``."""
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    return np.stack(
+        [
+            _mm_hash(x * 13.9898 + y * 8.141),
+            _mm_hash(x * 3.4562 + y * 17.398),
+            _mm_hash(x * 13.254 + y * 5.867),
+        ],
+        axis=-1,
+    )
+
+
+def mm_param_rnd(minimum: float, maximum: float, seed) -> float:
+    """Material Maker ``param_rnd(min, max, seed)`` — ``rand(vec2(seed))`` scaled."""
+    return float(minimum + (maximum - minimum) * mm_rand(seed, seed))
+
+
+def mm_param_rndi(minimum: float, maximum: float, seed) -> int:
+    """Material Maker ``param_rndi`` — integer ``param_rnd(min, max + 1, seed)``."""
+    return int(np.floor(mm_param_rnd(minimum, maximum + 1.0, seed)))
+
+
 def _procedural_image(
     prompt: str,
     output_path: Path,
@@ -425,7 +477,6 @@ def _procedural_image(
         img = render_gradient_backdrop(width, height, top, bot, accent, seed=seed).convert("RGBA")
 
     draw = ImageDraw.Draw(img)
-    rng = np.random.default_rng(seed)
     cx, cy = width / 2.0, height / 2.0
     base = min(width, height)
     for idx in range(4):
@@ -437,10 +488,17 @@ def _procedural_image(
             outline=(*color, alpha),
             width=max(2, int(base * 0.006)),
         )
-    for _ in range(9):
-        x = float(rng.integers(0, max(1, width)))
-        y = float(rng.integers(0, max(1, height)))
-        s = float(rng.integers(max(2, base // 30), max(3, base // 9)))
+    # REA pass 2, Material Maker P3: diamond placement is a pure
+    # function of (seed, index) via the hash-random core below — no
+    # RNG stream, so a diamond's position never depends on call order
+    # (the old np.random.default_rng(seed) stream did).
+    for idx in range(9):
+        hx, hy, hs = (float(v) for v in mm_rand3(seed, idx))
+        x = hx * width
+        y = hy * height
+        lo = max(2, base // 30)
+        hi = max(3, base // 9)
+        s = lo + hs * (hi - lo)
         draw.polygon(
             [(x, y - s), (x + s, y), (x, y + s), (x - s, y)],
             outline=(*highlight, 150),

@@ -99,3 +99,9 @@ clause — see `PROVENANCE.md`. They are recorded here as
 | `ui_error_blocked` | ui | ORIGINAL_PROCEDURAL | tacplanshooter/audio/sfx/ui_error_blocked.wav | UI |
 | `ui_waypoint_place` | ui | ORIGINAL_PROCEDURAL | tacplanshooter/audio/sfx/ui_waypoint_place.wav | UI |
 <!-- AUDIO_END -->
+
+## Material Maker hash-random core (MIT)
+
+- **RodZill4/material-maker** — https://github.com/RodZill4/material-maker — MIT, Copyright (c) 2018-present Rodolphe Suescun and contributors. Pinned commit `8ab66fa760e241a125cfcacf54a204778d349f51` (HEAD 2026-12-05, ahead of release 1.8). REA pass 2 §2.6 P3.
+- **What was copied:** `addons/material_maker/shader_functions.tres` (57 lines) — the GLSL text is lifted verbatim into `studio_service/material_maker_shader_functions.glsl` (the Godot resource wrapper is not needed); `rand` / `rand3` / `param_rnd` / `param_rndi` are ported to NumPy in `studio_service/image_forge.py` (`mm_rand`, `mm_rand3`, `mm_param_rnd`, `mm_param_rndi`) and used by `_procedural_image` for diamond placement. No other Material Maker code was lifted — in particular nothing from `addons/godotsteam/` (Steamworks binaries, not MIT) and no website-fetched nodes.
+- **License note:** the MIT permission notice is kept in the header of `material_maker_shader_functions.glsl` and in the port's docstring in `image_forge.py`. The ported code stays under the vault's MIT code half; textures produced *by* the lifted shaders are vault-generated art under the vault's CC0 half (MIT places no restriction on program output).
