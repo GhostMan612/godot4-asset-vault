@@ -229,6 +229,18 @@ Working notes (tuned to this repo): `~/workspace/research_notes/mcp-tool-bridges
 
 ---
 
+# Godot 4 Cheat Sheets 4-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent working the vault can read the same source.
+
+- `godot4_master_handbook_all_4_packs_8_fupj.pdf` — Godot 4 Cheat Sheets 4-Pack Masterbook, all 4 packs, 14 pp (UI, Menus & HUDs; Shaders, Lighting, Particles & Audio; Architecture, Signals, Resources, FSMs & Save/Export; Visual Node Gallery & Prompt-Builder)
+
+Fit here: Pack 2 §2.7 16 KB rule (4.4+ templates + `zipalign -P 16`) — the sharpest gotcha for the Play Store maker; Pack 1 §1.6 one-`.tres`-Theme UI kits; Pack 2 §2.6 `AudioStreamRandomizer` (`random_pitch = 1.12`) on named SFX/Music/UI buses; Pack 1 §1.3 `SceneTransition` threaded loading; Pack 4 §4.5 prompt-builder templates as the `forge_full_package` prompt skeleton. Caveats: the "4.4+" 16 KB floor is stale — the Profiling book corrects it to 4.5 / NDK r28b, use that. The book's figures are unsourced ranges — guidance, not measurements.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/godot4-master-handbook-notes.md` on Phoenix's side.
+
+---
+
 # Handbooks
 
 ## TypeScript MCP Servers, Zod Schemas & Local Tool Bridges — Complete 10-Pack Masterbook (set #57, Wave 4)
