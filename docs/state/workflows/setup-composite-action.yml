@@ -1,0 +1,95 @@
+# Composite action: setup-python-forge — godot4-asset-vault (G6, 6 Dec 2026).
+#
+# HOW TO APPLY (read this first): this file cannot be pushed from the build
+# VM — the VM's GitHub token has no workflow scope and GitHub rejects pushes
+# to .github/workflows/* AND .github/actions/* from it. Glenn applies it
+# from his browser:
+#   repo -> Add file -> Create new file -> path
+#   .github/actions/setup-python-forge/action.yml -> paste this file -> Commit.
+# Or push it from a laptop / token that has workflow scope.
+#
+# WHAT IT IS: the shared setup preamble the repo's workflows repeat
+# (setup-python + pip cache + install of the pinned requirements), as one
+# reusable composite action, so forge-check, generate-assets, and release
+# each call it instead of duplicating ~10 lines. Plan G6, consolidated
+# audit report ~/workspace/your_files/godot4-asset-vault-perf-mcp-lens-audit-2026-12-04.md,
+# Track 11 G section (Pack 7 §7.1 DRY step).
+#
+# WHAT IT IS NOT:
+# - Checkout is NOT part of this composite, by design (G6 plan): the three
+#   workflows' checkout steps differ in `persist-credentials` (the release
+#   draft sets `persist-credentials: false`, W2e; the others do not), and
+#   composites cannot call actions/checkout cleanly across those needs.
+#   Each workflow keeps its own checkout step, then calls this action.
+# - Pip shape ONLY. No `uv` anywhere in this file — the uv half waits on
+#   decision D10 (undecided). Do not add uv here.
+#
+# CALL SITES (the three draft workflow files under ~/workspace/your_files/
+# were edited in place by G6 to use this action — Glenn applies the action
+# file AND the three edited drafts together):
+#   forge-check draft:  uses: ./.github/actions/setup-python-forge
+#                        (defaults: Python 3.12, cache pip, -r requirements.txt ruff)
+#   release draft:      uses: ./.github/actions/setup-python-forge
+#                        (defaults, same as forge-check)
+#   generate-assets v2: uses: ./.github/actions/setup-python-forge
+#                        with:
+#                          cache: ""                     # no cache: single-package install
+#                          requirements: "Pillow==10.2.0"
+#
+# APPLY ORDER: this action file must exist on the ref the workflows run
+# from BEFORE (or in the same commit as) the workflow edits that call it —
+# a workflow calling `./.github/actions/setup-python-forge` fails if the
+# action path does not exist on that ref. Land the action file first (or
+# together), then the three workflow drafts.
+#
+# PINS (mirrored exactly from the three draft workflows, verified 4–5 Dec 2026):
+#   actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+#   Python 3.12 (build VM is 3.12.3). requirements.txt pins (P37):
+#   numpy==1.26.4, Pillow==10.2.0, verified on the build VM.
+#   ruff is installed UNPINNED (pip install ruff). No verified ruff version
+#   exists on the build VM (ruff is not installed there); pin it once a
+#   version is recorded from a green run. (Same caveat as the forge-check
+#   draft header.)
+# Dependabot bumps the SHA pin; the VM cannot maintain it (token scope).
+
+name: setup-python-forge
+description: >
+  Shared setup preamble for the forge workflows: set up Python, enable the
+  pip cache, and install the pinned requirements. Checkout stays in the
+  calling workflow (persist-credentials differs per workflow).
+
+inputs:
+  python-version:
+    description: Python version to install (all three workflows use 3.12).
+    required: false
+    default: "3.12"
+  cache:
+    description: >
+      Pip cache mode for actions/setup-python. Default "pip" (forge-check
+      and release, which install from requirements.txt). Pass "" to disable
+      the cache — generate-assets does this, because its install is a
+      single package, not a requirements file, so there is nothing for the
+      pip cache to key on. actions/setup-python treats an empty cache input
+      as "no cache".
+    required: false
+    default: "pip"
+  requirements:
+    description: >
+      Arguments passed to `pip install` after `--no-cache-dir`. Default
+      installs the pinned requirements file plus ruff (forge-check and
+      release). generate-assets passes "Pillow==10.2.0" instead.
+    required: false
+    default: "-r requirements.txt ruff"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: ${{ inputs.cache }}
+
+    - name: Install dependencies
+      shell: bash
+      run: python3 -m pip install --no-cache-dir ${{ inputs.requirements }}

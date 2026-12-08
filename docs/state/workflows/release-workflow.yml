@@ -1,0 +1,286 @@
+# Release — godot4-asset-vault (Windows Desktop Packaging lens, Track 5, finding w2).
+#
+# HOW TO APPLY (read this first): this file cannot be pushed from the build
+# VM — the VM's GitHub token has no workflow scope and GitHub rejects pushes
+# to .github/workflows/* from it. Glenn applies it from his browser:
+#   repo -> Actions -> New workflow -> paste this file -> Commit.
+# Or push it from a laptop / token that has workflow scope. Until then the
+# release below does NOT run in CI.
+#
+# G6 composite action (6 Dec 2026): the setup-python + install steps moved
+# to .github/actions/setup-python-forge/action.yml (draft file
+# ~/workspace/your_files/godot4-asset-vault-setup-composite-action.yml);
+# this draft now calls it with one `uses:` line (defaults: 3.12, cache pip,
+# -r requirements.txt ruff). Checkout stays inline (persist-credentials:
+# false, W2e). Glenn applies the action file + this draft together.
+#
+# K1 timeouts (6 Dec 2026, audit finding k1, Pack 3 §3.2 caps):
+# job-level timeout-minutes: 30; step-level timeout-minutes: 10 on the
+# MCP self-test step (measured ~107 s) and 5 on the forge-build step
+# (measured 35–110 s). See draft doc
+# ~/workspace/your_files/godot4-asset-vault-workflow-timeouts.md for
+# the derivation. Without these the GitHub default is 360 min/job
+# against the 2,000 min/month cap (Rule 12).
+#
+# WHAT IT DOES: on a version tag push (v[0-9]+.[0-9]+.[0-9]+*, W2a), runs
+# the Forge Check gate (same steps as forge-check.yml v2), builds ONE
+# procedural forge bundle (offline, deterministic — no Ollama/ComfyUI/TCS
+# on the runner), publishes the ZIP + forge_manifest.json + SHA256SUMS.txt
+# (forge-emitted since W1 merged, PR #87) + LICENSE +
+# THIRD_PARTY_LICENSES.md + sbom.json (when S1 lands; guarded — see W2f
+# below) to the GitHub Release, attests the published ZIP + manifest
+# with SLSA build provenance (W2b), then downloads the published assets
+# back and verifies them with `sha256sum -c` (Pack 8 rule 9). The gate
+# fails the release when the verifier fails: the publish steps run only
+# after every gate step passes. workflow_dispatch is a dry run — gate +
+# build run, nothing is published.
+#
+# WINDOWS DESKTOP PACKAGING HANDBOOK LOAD (4–5 Dec 2026, notes
+# ~/workspace/research_notes/windows-desktop-packaging-master-handbook-notes.md,
+# 922 lines; source windows_desktop_packaging_complete_masterbook_11_1x8h.pdf,
+# 21 pp, no date/version/metadata). Pack 9 (release.yml shape) is the direct
+# answer to the audit gap: this repo had no release.yml, no published
+# release, no download-back verification, no signing config (only
+# generate-assets.yml, 47 lines, bootstrap + commit-back). Two book
+# corrections applied here:
+# - Pack 9's workflow pins windows-latest + Visual Studio 17 2022. Today's
+#   windows-latest is the VS 2026 image, so the VS generator pin fails on
+#   current runners. This workflow is Linux-only (ubuntu-24.04, W2d, no VS
+#   generator, no cmake/ctest) — copy the job shape, not the runner pin.
+#   A Windows job arrives only with D9 (ship the --onedir executables?).
+# - The book's workflow examples are tag-pinned, not SHA-pinned. Re-pinned
+#   to full 40-char SHAs per Glenn's recorded decision (Git/CI-CD Pack 3
+#   SHA rule). Pins re-verified live 5 Dec 2026, unchanged from 4 Dec:
+#     actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+#     actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+#     actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+#   Dependabot bumps these; the VM cannot maintain them (token scope).
+#
+# SHA256SUMS (W1 merged, PR #87): the forge now emits SHA256SUMS.txt
+# itself next to forge_manifest.json, and the manifest carries
+# `license: "MIT AND CC0-1.0"` (W1a). The staging step copies the
+# forge-emitted file and FAILS if it is absent — the sha256sum fallback
+# that generated it locally is deleted; sha256sum survives only in its
+# verification role (staging self-check + download-back `sha256sum -c`).
+#
+# PROVENANCE (W2b): SLSA build-provenance attestation over the published
+# ZIP + manifest via actions/attest-build-provenance (SHA-pinned per the
+# Pack 3 SHA rule). Needs `id-token: write` + `attestations: write` in
+# addition to `contents: write`. This is provenance, not signing — there
+# is still no signing step and no signing decision.
+#
+# RELEASE ASSETS (W2f): LICENSE + THIRD_PARTY_LICENSES.md (both exist at
+# repo root, verified 6 Dec 2026) are staged into release-assets/ and
+# published. sbom.json is staged ONLY if present — it does not exist yet;
+# S1 (SBOM generation) is gated on Glenn's decision D14. The guard is
+# deliberate: the release must not fail for a file S1 has not produced.
+# When S1 lands, delete the guard comment and copy unconditionally.
+#
+# WHAT IT DOES NOT INCLUDE (explicitly): no cmake/ctest/VS-generator step
+# (no MSVC build exists); no Windows job (Linux-only until D9 decides the
+# --onedir build); no signing step (no signing decision — the W2b
+# attestation is provenance, not signing); no tag mutation — the guard
+# step fails fast if the tag already has a release, and `gh release
+# create --verify-tag` (W2c) refuses a tag pointing at an unexpected
+# commit. Ship a new patch version instead of re-tagging.
+#
+# THE BUNDLE: the release publishes a demo forge bundle built with
+# --backend procedural (explicit — `auto` would probe for Ollama/ComfyUI/
+# TCS that do not exist on the runner). Brief/app are the release demo
+# bundle; change them to ship a different bundle. The forge run takes
+# ~35–110 s (procedural, measured 33.35 s profiled / 106.93 s self-test
+# on the build VM — noisy shared CPU; the R2 benchmark harness will
+# re-baseline it properly).
+#
+# EXPECTED STATE ON MAIN (verified 4–5 Dec 2026, main aacdbe0):
+# verifier PASS failures=0, 227 tests OK, MCP self-test PASSED
+# (6 requests, 20 tools), pack catalog 6/6. A tag push on green main
+# should produce a Release whose downloaded files verify against the
+# local build.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write # W2b: SLSA provenance attestation
+  attestations: write # W2b: SLSA provenance attestation
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04 # W2d: pinned runner (was ubuntu-latest)
+    timeout-minutes: 30 # K1 (6 Dec 2026): caps a hung release well below GitHub's 360-min default
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # W2e: publish uses GH_TOKEN, not the persisted checkout credentials
+
+      - name: Set up Python + install dependencies (G6 composite)
+        uses: ./.github/actions/setup-python-forge
+        # G6 (6 Dec 2026): setup-python (3.12, cache pip, SHA-pinned v5) +
+        # `pip install -r requirements.txt ruff` now live in the composite
+        # action .github/actions/setup-python-forge/action.yml — Glenn
+        # applies that file together with this draft. Checkout stays here
+        # (persist-credentials: false, W2e).
+
+      - name: Fail fast if this tag already has a release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — ship a new patch version instead of re-tagging." >&2
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Compile all Python files (py_compile)
+        run: python3 -m compileall -q tools studio_service tests
+
+      - name: MCP server self-test
+        timeout-minutes: 10 # K1: measured ~107 s; 10 min is ~5.6x
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          python3 tools/audio_studio_mcp_server.py --self-test 2>&1 | tee logs/selftest.log
+
+      - name: Offline unit tests
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s tests -v 2>&1 | tee logs/unittest.log
+
+      - name: Verify assets
+        run: |
+          set -o pipefail
+          python3 tools/verify_assets.py 2>&1 | tee logs/verify.log
+
+      - name: Verify pack catalog
+        run: |
+          set -o pipefail
+          python3 tools/build_pack_catalog.py --check 2>&1 | tee logs/catalog.log
+
+      - name: Lint (ruff.toml)
+        run: |
+          set -o pipefail
+          ruff check tools studio_service tests 2>&1 | tee logs/ruff.log
+
+      - name: Build one procedural forge bundle
+        timeout-minutes: 5 # K1: measured 35-110 s (this run: forge full ~21 s); 5 min is ~2.7-8.6x
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          python3 -m studio_service.forge_pipeline \
+            --brief "tactical game starter pack" \
+            --app SovereignForgeRelease \
+            --package-id com.sovereign.forgerelease \
+            --genre tactical \
+            --backend procedural \
+            --output release-bundle > forge_result.json 2> logs/forge.log
+          python3 - <<'PY'
+          import json
+          # The CLI prints the manifest JSON to stdout; tolerate any
+          # leading non-JSON lines by decoding from the first '{'.
+          raw = open("forge_result.json", encoding="utf-8").read()
+          result, _ = json.JSONDecoder().raw_decode(raw[raw.index("{"):])
+          assert result["zip_path"], "forge result has no zip_path"
+          with open("forge_paths.env", "w", encoding="utf-8") as f:
+              f.write(f"ZIP_PATH={result['zip_path']}\n")
+              f.write(f"ZIP_SHA256={result['zip_sha256']}\n")
+          print(f"forge ZIP: {result['zip_path']} ({result['zip_size_mb']} MB)")
+          PY
+          cat forge_paths.env >> "$GITHUB_ENV"
+          MANIFEST="$(find release-bundle -name forge_manifest.json | head -n 1)"
+          [ -n "$MANIFEST" ] || { echo "forge_manifest.json not found under release-bundle" >&2; exit 1; }
+          [ "$(find release-bundle -name forge_manifest.json | wc -l)" -eq 1 ] || { echo "expected exactly one forge_manifest.json" >&2; exit 1; }
+          echo "MANIFEST_PATH=$MANIFEST" >> "$GITHUB_ENV"
+
+      - name: Stage release assets + SHA256SUMS.txt
+        run: |
+          mkdir -p release-assets
+          cp "$ZIP_PATH" "$MANIFEST_PATH" release-assets/
+          # W1 (merged, PR #87): the forge emits SHA256SUMS.txt next to
+          # the manifest — copy it, and FAIL if it is absent. The old
+          # sha256sum fallback that generated it locally is deleted;
+          # sha256sum now only verifies (here and in the download-back
+          # step below).
+          FORGE_SUMS="$(dirname "$MANIFEST_PATH")/SHA256SUMS.txt"
+          if [ -f "$FORGE_SUMS" ]; then
+            cp "$FORGE_SUMS" release-assets/
+          else
+            echo "forge-emitted SHA256SUMS.txt not found at $FORGE_SUMS (W1 regression?)" >&2
+            exit 1
+          fi
+          # W2f: license files ride with the release.
+          cp LICENSE THIRD_PARTY_LICENSES.md release-assets/
+          # W2f: sbom.json lands with S1 (gated on Glenn's decision D14)
+          # and does not exist yet — stage it only if present, so the
+          # release does not fail for a file S1 has not produced. Do NOT
+          # invent an SBOM here; delete this guard once S1 lands.
+          if [ -f sbom.json ]; then
+            cp sbom.json release-assets/
+            echo "sbom.json staged"
+          else
+            echo "sbom.json not present yet (S1/D14 pending) — skipping"
+          fi
+          ls -l release-assets/
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+
+      - name: Attest build provenance (W2b)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2
+        with:
+          subject-path: |
+            release-assets/*.zip
+            release-assets/forge_manifest.json
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes \
+            release-assets/*
+
+      - name: Download back and verify
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf dl-back && mkdir -p dl-back
+          gh release download "$TAG" --dir dl-back
+          (cd dl-back && sha256sum -c SHA256SUMS.txt)
+          echo "Download-back verification passed for $TAG"
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-logs-${{ github.run_id }}
+          path: logs/
+          retention-days: 7
+
+      - name: Summarize results
+        if: always()
+        run: |
+          {
+            echo "## Release"
+            if [ -n "${TAG:-}" ]; then echo "tag: $TAG"; else echo "dry run (workflow_dispatch) — nothing published"; fi
+            [ -f logs/unittest.log ] && grep -E "^(Ran|OK|FAILED)" logs/unittest.log || echo "unit tests: no log"
+            [ -f logs/verify.log ] && tail -n 1 logs/verify.log || echo "verify: no log"
+            [ -f logs/catalog.log ] && tail -n 1 logs/catalog.log || echo "catalog: no log"
+            [ -n "${ZIP_SHA256:-}" ] && echo "forge ZIP SHA-256: $ZIP_SHA256" || echo "forge ZIP: not built"
+          } >> "$GITHUB_STEP_SUMMARY"

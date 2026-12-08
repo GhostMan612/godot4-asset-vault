@@ -1,0 +1,224 @@
+# syntax=docker/dockerfile:1.7
+# =============================================================================
+# godot4-asset-vault — forge image (K2 draft, Track 9 + Track 14 amendment)
+# =============================================================================
+# DRAFT FILE — not yet placed in the repo. Deliverable of plan K2
+# (consolidated audit report, Track 9 k2 + Track 14 K2 amendment).
+# Placement at the repo root is Glenn's call; the file is not a workflow
+# file, so it can also land via a normal PR once he approves the spec.
+#
+# Base: python:3.12-slim throughout — the vault's verified version
+# (build VM 3.12.3; forge-check draft pins 3.12). NOT the hub's
+# python:3.12-slim replacement python:3.14-slim (C-K6: that pin is
+# hub-specific; do not copy it). Pin to a digest at build time (Pack 9).
+#
+# Stages:
+#   builder       — pip-wheel numpy + Pillow from requirements.txt
+#   forge         — DEFAULT target. The forge services only (REST 8787,
+#                   MCP stdio / --http 8790). Godot-free by design.
+#   godot-runner  — S2-runner variant (Track 14 amendment). Godot 4.4+
+#                   headless stage that makes the S2 legs and the PF3 gate
+#                   runnable in CI or on any machine without a local Godot
+#                   install. NOT part of the default build; select it with
+#                   --target godot-runner. See the stage comment below.
+#                   Whether this stays a stage in this file or becomes a
+#                   sibling image is D13's sub-question — still Glenn's call.
+#
+# Run example (forge stage; log rotation per Pack 3 §3.2):
+#   docker build -f Dockerfile.forge -t vault-forge:dev .
+#   docker run --rm -d --name vault-forge \
+#     -p 127.0.0.1:8787:8787 \
+#     -v vault-bundles:/data \
+#     -e VAULT_API_KEY="$(cat ~/.vault_api_key)" \
+#     -e VAULT_OUTPUT_DIR=/data/generated_bundles \
+#     -e TCS_API_URL=http://host.docker.internal:8000 \
+#     -e COMFYUI_URL=http://host.docker.internal:8188 \
+#     -e LOCAL_LLM_URL=http://host.docker.internal:11450 \
+#     --log-opt max-size=10m --log-opt max-file=3 \
+#     --stop-timeout 30 \
+#     vault-forge:dev
+#   curl -s http://127.0.0.1:8787/health        # -> {"ok": true, ...}
+#
+# MCP surface: stdio via `docker exec` is the container's MCP surface until
+# R7 lands. The --http endpoint (8790) has NO auth at all (M3/R7) and must
+# NOT be published on the host by default. Override the CMD to run it:
+#   docker run --rm -i vault-forge:dev \
+#     python tools/audio_studio_mcp_server.py
+#   docker run --rm -d -p 127.0.0.1:8790:8790 vault-forge:dev \
+#     python tools/audio_studio_mcp_server.py --http --host 0.0.0.0 --port 8790
+#   (only with VAULT_API_KEY set — R7 refuses --http unauthenticated.)
+#
+# Known containerization blockers (k2 — designed around, not fixed here):
+#   (1) NO SIGTERM handler in either server — zero `signal.` hits
+#       repo-wide; both main()s catch KeyboardInterrupt only
+#       (vault_rest_api.py:342-346, audio_studio_mcp_server.py:318-323).
+#       `docker stop` therefore kills a mid-forge run with no drain and
+#       no WAL flush until the handler lands; the R29 lease is the
+#       recovery once it exists. Until then a killed forge is a lost forge
+#       and the client retries. STOPSIGNAL + --stop-timeout 30 below give
+#       the handler room to work once it exists; they do not create it.
+#   (2) Windows-path reality — `tcs_repo_dir` defaults to
+#       `C:\Toxic Creationz Studio` on Windows and "" on POSIX
+#       (foundry_config.py:84). A Linux image must take the TCS / Ollama /
+#       ComfyUI endpoints as env vars, not defaults — this image is a
+#       different deployment shape from the laptop run.
+#
+# Secrets: NONE are baked in. VAULT_API_KEY is env-only at run time; the
+# R7 per-session token file lives in generated_bundles/ at runtime (which
+# is a volume, never a layer). See .dockerignore.forge.
+#
+# Acceptance (K2): `docker build -f Dockerfile.forge .` succeeds; the image
+# runs the REST API and answers /health on a mapped port; a procedural
+# forge run inside the container produces a ZIP + manifest identical in
+# shape to a bare-metal run; `docker stop` terminates within the grace
+# period without a corrupt output (no partial ZIP at the deliverable path
+# once R20/R21 land — until then, the residual is noted here, not hidden);
+# the image contains no .env, no *.db, no .git (verify with
+# `docker history` + a file listing).
+# Sequencing note (K2): spec is writable before R20/R21 (atomic writes);
+# a killed forge cannot leave a partial deliverable only after they land.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Stage 1 — builder: wheel the two runtime deps from requirements.txt.
+# numpy==1.26.4 + Pillow==10.2.0 both ship cp312 wheels, so no compiler
+# is needed here — but the wheel stage keeps the runtime image free of
+# pip/build tooling either way. BuildKit cache mount per Pack 4 §4.1:
+# NO --no-cache-dir where the cache mount is used.
+# -----------------------------------------------------------------------------
+FROM python:3.12-slim AS builder
+
+WORKDIR /build
+
+COPY requirements.txt .
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip wheel --wheel-dir /wheels -r requirements.txt
+
+# -----------------------------------------------------------------------------
+# Stage 2 — forge (DEFAULT): the forge services, Godot-free.
+# Runtime read set (audit the read set in the PR before landing):
+#   tools/ studio_service/ requirements.txt packs.json vendor/
+# generated_bundles/ is OUTPUT, never baked in — it arrives as the /data
+# volume (VAULT_OUTPUT_DIR) at run time. No build-essential: both deps
+# ship cp312 wheels, so the install is wheels-only.
+# -----------------------------------------------------------------------------
+FROM python:3.12-slim AS forge
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    # Forge runtime paths (W3): VAULT_ROOT re-roots the whole vault,
+    # VAULT_OUTPUT_DIR re-roots only the default output base. The image
+    # sets only the output override; VAULT_ROOT stays unset so the code
+    # root resolves to /app (the __file__-relative fallback).
+    VAULT_OUTPUT_DIR=/data/generated_bundles \
+    # In-container bind: the host maps 8787 to 127.0.0.1 only (see the
+    # run example). Both servers are loopback-bound by default on the
+    # laptop; inside a container the REST API must bind 0.0.0.0.
+    VAULT_API_HOST=0.0.0.0 \
+    VAULT_API_PORT=8787 \
+    # Endpoints the Linux image cannot take from the Windows defaults
+    # (foundry_config.py:84-90, :68): pass them as env vars at run time.
+    # Defaults below are the laptop loopback values; override with
+    # host.docker.internal on Docker Desktop / in CI as needed.
+    TCS_API_URL=http://127.0.0.1:8000 \
+    COMFYUI_URL=http://127.0.0.1:8188 \
+    LOCAL_LLM_URL=http://127.0.0.1:11450
+    # VAULT_API_KEY is deliberately NOT set here — secret, env-only at
+    # run time (G5 verified clean; zero tracked .env files in the repo).
+    # IMAGE_API_URL likewise: pass it at run time if the image backend
+    # is in use; it is not baked in.
+
+RUN groupadd -r appuser && useradd -r -g appuser -d /app appuser \
+    && mkdir -p /app /data/generated_bundles \
+    && chown -R appuser:appuser /app /data
+
+WORKDIR /app
+
+COPY --from=builder /wheels /wheels
+COPY requirements.txt .
+RUN pip install --no-index --find-links=/wheels -r requirements.txt \
+    && rm -rf /wheels
+
+# Runtime read set only — see the stage comment. generated_bundles/,
+# .godot/, docs/, tests/ and .git are excluded by .dockerignore.forge
+# and must never be COPYed in (output / scratch / docs are not runtime).
+COPY --chown=appuser:appuser tools/ ./tools/
+COPY --chown=appuser:appuser studio_service/ ./studio_service/
+COPY --chown=appuser:appuser packs.json ./packs.json
+COPY --chown=appuser:appuser vendor/ ./vendor/
+
+VOLUME ["/data"]
+
+# 8787 only. 8790 (MCP --http) is intentionally NOT exposed: no auth
+# until R7, stdio via `docker exec` is the container's MCP surface.
+EXPOSE 8787
+
+USER appuser
+
+# Graceful shutdown: exec-form CMD (PID 1 is python, so SIGTERM reaches
+# it) + STOPSIGNAL. The in-code SIGTERM handler does not exist yet (k2
+# blocker 1) — once it lands, `docker stop` (with --stop-timeout 30)
+# drains in-flight forges and flushes the R29 WAL.
+STOPSIGNAL SIGTERM
+
+# No HEALTHCHECK in the image: K3's smoke test hits /health from the
+# runner (not /healthz — C7; the vault's endpoint is /health), so no
+# in-image curl is needed and no Python probe is added here.
+CMD ["python", "-m", "studio_service.vault_rest_api", "--host", "0.0.0.0", "--port", "8787"]
+
+# -----------------------------------------------------------------------------
+# Stage 3 — godot-runner: the S2-runner variant (Track 14 amendment).
+# Makes the S2 legs and the PF3 gate runnable in CI or on any machine
+# without a local Godot install:
+#   godot --headless --import            (from the repo root)
+#   godot --headless --script tools/godot_load_check.gd   (S2.7 helper,
+#     generated by the CI step as a heredoc — do NOT commit it to the
+#     repo root; PF3 gate scans output for SCRIPT ERROR / ERROR because
+#     Godot exits 0 even when scripts fail to parse, C-PF3)
+#   timeout 20 godot --headless --quit-after 60 splash_scene.tscn  (S2.5)
+#   godot --headless --quit-after 300 <showcase scene>              (PF3 soak)
+#
+# Base: godotengine/godot:4.4-stable — the S2 spec's floor is Godot 4.4+
+# headless (local-model spec §38). Pin to a digest at build time (Pack 9).
+# NOTE (PF4 / C-PF5): the 16 KB export-template floor is 4.5, not 4.4
+# (NDK r28b) — bump this tag to 4.5-stable when the vault's contract
+# moves past 4.4. The forge-only image (stage 2) stays Godot-free and
+# must not be bloated by default; this stage is selected only with
+# --target godot-runner, so a plain `docker build` never pulls Godot.
+#
+# The stage copies the project tree the import needs (.dockerignore
+# strips generated_bundles/ .godot/ docs/ tests/ .git, so the import
+# sees the real project without scratch or output). It does NOT install
+# the forge's Python deps — the S2 legs need only the Godot binary and
+# the project files. Never benchmark GPU time in --headless (dummy
+# renderer, 0 GPU cost — Pack 9 rule, PF3).
+#
+# Sibling-image alternative: if D13 decides the Godot stage should be a
+# sibling image instead of a stage in this file, this stage splits out
+# unchanged into its own Dockerfile.godot (same base, same COPY set,
+# same entrypoint) — nothing in the forge stage depends on it.
+# -----------------------------------------------------------------------------
+FROM godotengine/godot:4.4-stable AS godot-runner
+
+WORKDIR /app
+
+COPY project.godot .
+COPY addons/ ./addons/
+COPY audio/ ./audio/
+COPY showcase/ ./showcase/
+COPY tacplanshooter/ ./tacplanshooter/
+COPY tacplanshooter_hd/ ./tacplanshooter_hd/
+COPY pathfinder_god_hd/ ./pathfinder_god_hd/
+COPY sovereign_nodes_hd/ ./sovereign_nodes_hd/
+COPY themes/ ./themes/
+COPY tools/ ./tools/
+COPY ASSET_MANIFEST.json manifest.json packs.json ./
+
+# The load-check helper (tools/godot_load_check.gd) is generated by the
+# CI step at run time per S2.7 — it is intentionally not COPYed here
+# because it must never be committed to the repo root.
+
+ENTRYPOINT ["godot", "--headless"]
+CMD ["--import"]
