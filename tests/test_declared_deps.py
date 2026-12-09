@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Import name -> distribution name in requirements.txt.
-THIRD_PARTY = {"numpy": "numpy", "PIL": "Pillow"}
+THIRD_PARTY = {"numpy": "numpy", "PIL": "Pillow", "yt_dlp": "yt-dlp"}
 # Optional deps: allowed only lazily / behind a guard, never top-level.
 OPTIONAL = {"cairosvg", "diffusers", "torch"}
 
