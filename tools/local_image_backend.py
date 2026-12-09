@@ -318,7 +318,15 @@ def generate_via_diffusers(
     seed: int,
     model_id: str,
     revision: str | None = None,
+    cfg_cutoff_step: int | None = None,
 ) -> dict:
+    """Generate one image via Diffusers.
+
+    ``cfg_cutoff_step`` (default None = off) wires the REA pass-2
+    SDXL CFG-cutoff callback (tools/diffusers_callbacks.py): after
+    that denoise step, guidance is set to 0.0. No behaviour change
+    unless the caller passes a cutoff step.
+    """
     import torch
     from diffusers import AutoPipelineForText2Image
 
@@ -336,15 +344,36 @@ def generate_via_diffusers(
     pipe = pipe.to(device)
     generator = torch.Generator(device=device).manual_seed(seed)
 
-    result = pipe(
-        prompt=prompt,
-        negative_prompt=negative_prompt,
-        width=width,
-        height=height,
-        num_inference_steps=steps,
-        guidance_scale=cfg,
-        generator=generator,
-    )
+    call_kwargs: dict = {
+        "prompt": prompt,
+        "negative_prompt": negative_prompt,
+        "width": width,
+        "height": height,
+        "num_inference_steps": steps,
+        "guidance_scale": cfg,
+        "generator": generator,
+    }
+    if cfg_cutoff_step is not None:
+        # tools/ is not always on sys.path (this module is imported
+        # both as top-level `local_image_backend` and via the repo
+        # root), so fall back to a file-location load if needed.
+        try:
+            from diffusers_callbacks import SDXLCFGCutoffCallback
+        except ImportError:
+            import importlib.util
+
+            _spec = importlib.util.spec_from_file_location(
+                "diffusers_callbacks",
+                Path(__file__).resolve().parent / "diffusers_callbacks.py",
+            )
+            _mod = importlib.util.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            SDXLCFGCutoffCallback = _mod.SDXLCFGCutoffCallback
+
+        call_kwargs["callback_on_step_end"] = SDXLCFGCutoffCallback(
+            cutoff_step_ratio=None, cutoff_step_index=int(cfg_cutoff_step)
+        )
+    result = pipe(**call_kwargs)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     result.images[0].save(output_path)
     return {
@@ -358,6 +387,7 @@ def generate_via_diffusers(
         "seed": seed,
         "width": width,
         "height": height,
+        "cfg_cutoff_step": cfg_cutoff_step,
     }
 
 
