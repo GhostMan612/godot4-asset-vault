@@ -99,3 +99,9 @@ clause — see `PROVENANCE.md`. They are recorded here as
 | `ui_error_blocked` | ui | ORIGINAL_PROCEDURAL | tacplanshooter/audio/sfx/ui_error_blocked.wav | UI |
 | `ui_waypoint_place` | ui | ORIGINAL_PROCEDURAL | tacplanshooter/audio/sfx/ui_waypoint_place.wav | UI |
 <!-- AUDIO_END -->
+
+## Hugging Face Diffusers SDXL CFG-cutoff callback (Apache-2.0)
+
+- **huggingface/diffusers** — https://github.com/huggingface/diffusers — Apache License 2.0. Tag v0.43.0, commit `423ab90580b2847998591669b8326f47b6d14d8b`. REA pass 2 §2.4 P8.
+- **What was copied:** `SDXLCFGCutoffCallback` from `src/diffusers/callbacks.py` (~25 lines) into `tools/diffusers_callbacks.py`, adapted as a plain `callback_on_step_end` callable — the upstream `PipelineCallback`/`ConfigMixin` base was deliberately NOT lifted (it drags in the diffusers configuration machinery for a 25-line function); constructor validation and cutoff behaviour are unchanged. The Apache-2.0 header is kept on the copied file and this entry records the modification, per Apache-2.0 §4(a)–(c). No NOTICE file exists for diffusers (verified 404 on `NOTICE` / `NOTICE.md`), so §4(d) imposes nothing extra.
+- **License note:** the copied callback stays under Apache-2.0; the rest of the vault's code stays MIT.
