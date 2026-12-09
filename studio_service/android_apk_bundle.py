@@ -145,20 +145,25 @@ def _ollama_chat(
     ``json_schema`` without ``json_mode`` still enables the schema
     form (the schema implies JSON output). Sampling/runtime knobs come
     from the config's ``options`` block (M29) — seed/num_ctx/
-    num_predict/temperature/top_p/keep_alive — so plans are
+    num_predict/temperature/top_p — so plans are
     reproducible and bounded; the top-level ``temperature`` is kept
     for OpenAI-compatible servers that ignore Ollama's ``options``
-    block."""
+    block. ``keep_alive`` is a TOP-LEVEL field, not an ``options``
+    member (REA pass 2 §2.5: Ollama only reads it top-level — inside
+    ``options`` it is warned-and-skipped, a silent no-op); it rides
+    top-level here as Ollama's extension to the OpenAI-compatible
+    ``/v1/chat/completions`` endpoint.
+    """
     payload: dict = {
         "model": cfg.ollama_model,
         "temperature": cfg.ollama_temperature,
+        "keep_alive": cfg.ollama_keep_alive,
         "options": {
             "seed": cfg.ollama_seed,
             "num_ctx": cfg.ollama_num_ctx,
             "num_predict": cfg.ollama_num_predict,
             "temperature": cfg.ollama_temperature,
             "top_p": cfg.ollama_top_p,
-            "keep_alive": cfg.ollama_keep_alive,
         },
         "messages": [
             {"role": "system", "content": system_prompt},

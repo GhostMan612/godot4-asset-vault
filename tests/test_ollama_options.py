@@ -64,7 +64,10 @@ class OllamaOptionsTests(unittest.TestCase):
         self.assertEqual(options["num_predict"], 512)
         self.assertEqual(options["temperature"], 0.25)
         self.assertEqual(options["top_p"], 0.9)
-        self.assertIn("keep_alive", options)
+        # REA pass 2 §2.5: keep_alive is a TOP-LEVEL field — inside
+        # `options` Ollama warns-and-skips it (silent no-op).
+        self.assertEqual(captured[0]["keep_alive"], "5m")
+        self.assertNotIn("keep_alive", options)
 
     def test_generate_sends_options(self):
         import tools.audio_studio_tools as tools
@@ -92,6 +95,10 @@ class OllamaOptionsTests(unittest.TestCase):
         self.assertEqual(options["seed"], 42)
         self.assertEqual(options["num_ctx"], 4096)
         self.assertEqual(captured[0]["format"], "json")
+        # REA pass 2 §2.5: keep_alive is a TOP-LEVEL /api/generate
+        # field, not an `options` member (same silent-no-op bug as chat).
+        self.assertEqual(captured[0]["keep_alive"], "5m")
+        self.assertNotIn("keep_alive", options)
 
 
 class BriefBudgetTests(unittest.TestCase):
