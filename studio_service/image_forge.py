@@ -562,7 +562,95 @@ def _normalize_grid(sheet: Image.Image, cols: int, rows: int, cell: int) -> Imag
     return canvas
 
 
-def _sprite_frames_resource(res_rel: str, name: str, cols: int, rows: int, cell: int, speed: float) -> str:
+# REA pass 2 §2.8 P1/P2/P4 + §2.10 L2/L3 + §2.9 P3 — sprite manifest
+# animation model. Pixelorama (MIT, GDScript) and LibreSprite (GPL-2.0)
+# converge on the same shape — named tags {name, from, to (1-based
+# inclusive), direction} plus per-frame duration multipliers — and
+# TexturePacker P3 confirms the Godot side (one animation per detected
+# sequence). All three are IDEAS-ONLY for the MIT vault (GDScript /
+# GPL / proprietary), so this is a fresh vault-native implementation of
+# the design, no source copied. Backwards-compatible: no tags means one
+# default tag covering every frame at 1.0, which reproduces the old
+# single `{slug}_move` output byte-identically.
+
+ANIMATION_DIRECTIONS = ("forward", "backward", "ping-pong")
+
+
+def build_sprite_animations(tags, total_frames: int, default_name: str) -> list[dict]:
+    """Normalize animation tags into animation records.
+
+    ``tags`` is None (one default tag covering all frames) or a list of
+    ``{name, from, to, direction?, durations?}`` with ``from``/``to``
+    1-based inclusive, ``direction`` one of ``forward`` (default) /
+    ``backward`` / ``ping-pong``, and ``durations`` an optional list of
+    per-frame multipliers (default 1.0) aligned to the tag's frames.
+    Returns ``[{name, from, to, direction, frames, durations}]`` where
+    ``frames`` are 0-based row-major frame indices after the direction
+    expansion and ``durations`` follow the frame each entry points at.
+    Ping-pong appends the reversed list minus first/last (no duplicated
+    endpoints), so a walk cycle needs half the generated frames.
+    Raises ValueError on any malformed tag.
+    """
+    if total_frames < 1:
+        raise ValueError(f"total_frames must be >= 1, got {total_frames}")
+    if not tags:
+        tags = [{"name": default_name, "from": 1, "to": total_frames}]
+    animations: list[dict] = []
+    for tag in tags:
+        if not isinstance(tag, dict):
+            raise ValueError(f"animation tag must be a dict, got {tag!r}")
+        name = str(tag.get("name", "")).strip()
+        if not name or '"' in name or "\n" in name:
+            raise ValueError(f"animation tag needs a non-empty name without quotes, got {tag.get('name')!r}")
+        try:
+            start = int(tag["from"])
+            end = int(tag["to"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"animation tag {name!r} needs integer 'from'/'to', got {tag!r}")
+        if not 1 <= start <= end <= total_frames:
+            raise ValueError(
+                f"animation tag {name!r}: range [{start}, {end}] outside 1..{total_frames}"
+            )
+        direction = str(tag.get("direction", "forward")).strip().lower()
+        if direction not in ANIMATION_DIRECTIONS:
+            raise ValueError(
+                f"animation tag {name!r}: unknown direction {direction!r} (expected one of {ANIMATION_DIRECTIONS})"
+            )
+        raw_durations = tag.get("durations")
+        if raw_durations is None:
+            durations = [1.0] * (end - start + 1)
+        else:
+            durations = [float(d) for d in raw_durations]
+            if len(durations) != end - start + 1:
+                raise ValueError(
+                    f"animation tag {name!r}: {len(durations)} durations for {end - start + 1} frames"
+                )
+            if any(d <= 0 for d in durations):
+                raise ValueError(f"animation tag {name!r}: durations must be > 0, got {durations}")
+        forward = list(range(start - 1, end))
+        if direction == "forward":
+            frames = forward
+        elif direction == "backward":
+            frames = forward[::-1]
+        else:  # ping-pong: reversed list minus first/last
+            frames = forward + forward[::-1][1:-1]
+        dur_by_frame = dict(zip(forward, durations))
+        animations.append(
+            {
+                "name": name,
+                "from": start,
+                "to": end,
+                "direction": direction,
+                "frames": frames,
+                "durations": [dur_by_frame[f] for f in frames],
+            }
+        )
+    return animations
+
+
+def _sprite_frames_resource(res_rel: str, name: str, cols: int, rows: int, cell: int, speed: float, animations: list[dict] | None = None) -> str:
+    if animations is None:
+        animations = build_sprite_animations(None, cols * rows, f"{slugify(name)}_move")
     lines = [
         "[gd_resource type=\"SpriteFrames\" load_steps=2 format=3]",
         "",
@@ -583,29 +671,34 @@ def _sprite_frames_resource(res_rel: str, name: str, cols: int, rows: int, cell:
     load_steps = 2 + cols * rows
     lines[0] = f'[gd_resource type="SpriteFrames" load_steps={load_steps} format=3]'
     lines.append("[resource]")
-    lines.append("animations = [{")
-    lines.append('"frames": [')
-    for row in range(rows):
-        for col in range(cols):
+    for i, anim in enumerate(animations):
+        # First animation opens on the `animations = [` line, exactly as
+        # the old single-animation output did (`animations = [{`).
+        lines.append("animations = [{" if i == 0 else "{")
+        lines.append('"frames": [')
+        for frame_idx, duration in zip(anim["frames"], anim["durations"]):
+            col, row = frame_idx % cols, frame_idx // cols
             lines.append("{")
-            lines.append('"duration": 1.0,')
+            lines.append(f'"duration": {float(duration)!r},')
             lines.append(f'"texture": SubResource("AtlasTexture_{col}_{row}")')
             lines.append("},")
-    # Strip the trailing comma from the last frame dict: the previous
-    # guard compared lines[-1] to "," but the line is "}," (M20), so it
-    # never fired and every emitted resource ended with "}," before "],".
-    if lines[-1] == "},":
-        lines[-1] = "}"
-    lines.extend(
-        [
-            "],",
-            '"loop": true,',
-            f'"name": &"{slugify(name)}_move",',
-            f'"speed": {speed}',
-            "}]",
-            "",
-        ]
-    )
+        # Strip the trailing comma from the last frame dict: the previous
+        # guard compared lines[-1] to "," but the line is "}," (M20), so it
+        # never fired and every emitted resource ended with "}," before "],".
+        if lines[-1] == "},":
+            lines[-1] = "}"
+        lines.extend(
+            [
+                "],",
+                '"loop": true,',
+                f'"name": &"{anim["name"]}",',
+                f'"speed": {speed}',
+                # The single-animation default must close exactly like the
+                # old output: "}]" on one line, then a trailing blank line.
+                "}," if i < len(animations) - 1 else "}]",
+            ]
+        )
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -621,8 +714,16 @@ def forge_sprite_package(
     seed: int | None = None,
     palette: dict | None = None,
     cfg: FoundryConfig | None = None,
+    animations: list[dict] | None = None,
 ) -> dict:
-    """Brief -> chroma-key sheet -> normalized atlas + normal/spec + SpriteFrames."""
+    """Brief -> chroma-key sheet -> normalized atlas + normal/spec + SpriteFrames.
+
+    ``animations`` is an optional list of animation tags (see
+    :func:`build_sprite_animations`); None means one default tag
+    covering every frame at 1.0 — the old single ``{slug}_move``
+    output, byte-identical. The manifest always carries an
+    ``animations`` array with the resolved records.
+    """
     c = cfg or FoundryConfig()
     # Clamp the caller-controlled grid before any pixel allocation: the
     # normalisation canvas is cell*cols by cell*rows (M36).
@@ -682,10 +783,11 @@ def forge_sprite_package(
     # dir, because the sheet and the .tres always ship in the same pack.
     res_rel = Path(os.path.relpath(sheet_path, res_dir)).as_posix()
     tres = res_dir / f"{slug}_sprite_frames.tres"
+    anim_records = build_sprite_animations(animations, cols * rows, f"{slug}_move")
     # R21 (m15 slice 2): the .tres is a text deliverable — write it
     # atomically so an interrupted forge leaves the previous file intact.
     atomic_write_text(
-        tres, _sprite_frames_resource(res_rel, slug, cols, rows, cell, frame_speed)
+        tres, _sprite_frames_resource(res_rel, slug, cols, rows, cell, frame_speed, anim_records)
     )
 
     manifest = {
@@ -699,6 +801,7 @@ def forge_sprite_package(
         "frames": frame_files,
         "grid": {"cols": cols, "rows": rows, "cell": cell},
         "frame_speed": frame_speed,
+        "animations": anim_records,
         "seed": final_seed,
         "image_source": gen["source"],
         "palette": palette,
