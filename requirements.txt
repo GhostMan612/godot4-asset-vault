@@ -14,3 +14,4 @@
 #                 local_image_backend.generate_via_diffusers)
 numpy==1.26.4
 Pillow==10.2.0
+yt-dlp==2026.12.06

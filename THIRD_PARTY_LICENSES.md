@@ -6,6 +6,11 @@
 Both packs supply only the floor atlases (`floor_atlas.png` /
 `floor_atlas_n.png`) in `themes/<theme_id>/`; the wall and props atlases
 are original procedural art — see `PROVENANCE.md` (M3).
+
+## Runtime dependencies (pip)
+
+- **yt-dlp 2026.12.06** — https://github.com/yt-dlp/yt-dlp — The Unlicense (public-domain dedication; no conditions, no attribution required). Used as a pip dependency by `studio_service/ytdlp_acquisition.py` (depend, don't vendor; pin, don't track — no auto-update). The Unlicense covers the tool only — it does NOT license downloaded media; downloaded files are never stamped with the vault licence (see the provenance block in `acquire_audio()`).
+
 <!-- CC0_PBR_START -->
 ## CC0 PBR Materials (Poly Haven & ambientCG)
 
