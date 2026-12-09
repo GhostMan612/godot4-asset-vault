@@ -211,17 +211,22 @@ def _ollama_generate(model: str, prompt: str, json_schema: dict | None = None) -
             "num_predict": cfg.ollama_num_predict,
             "temperature": cfg.ollama_temperature,
             "top_p": cfg.ollama_top_p,
-            "keep_alive": cfg.ollama_keep_alive,
         }
         if cfg is not None
         else {"seed": 42, "num_ctx": 4096, "num_predict": 512, "temperature": 0.25, "top_p": 0.9}
     )
+    # REA pass 2 §2.5: `keep_alive` is a TOP-LEVEL /api/generate field
+    # (ollama api/types.go) — inside `options` it is warned-and-skipped,
+    # so the old placement was a silent no-op and the effective
+    # keep-alive was just the server default 5m. It rides top-level now.
+    keep_alive = cfg.ollama_keep_alive if cfg is not None else "5m"
     payload = json.dumps(
         {
             "model": model,
             "prompt": prompt,
             "format": json_schema if json_schema is not None else "json",
             "stream": False,
+            "keep_alive": keep_alive,
             "options": options,
         }
     ).encode("utf-8")
